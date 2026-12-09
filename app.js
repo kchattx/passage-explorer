@@ -1,6 +1,7 @@
-import { documentPage, unitSelector } from './documents.js';
+import { documentPage, unitSelector } from './documents.js?v=full-reference-1';
 import { context, rank } from './ranking.js';
-import { examples } from './examples.js?v=references-1';
+import { referenceBooks, referenceJson, referencePageSize, renderReference } from './references.js';
+const examples = referenceBooks;
 import { convertImport, importFormat } from './import-formats.js?v=text-1';
 import { defaultEmbedder, embedders } from './embedders.js';
 
@@ -12,7 +13,13 @@ let active;
 let pin;
 let index = { rows: [], fileIds: [], embedder: defaultEmbedder, granularity: 'passages' };
 let selectedEmbedder = defaultEmbedder;
-let granularity = 'passages';
+let granularity = 'sentences';
+let referenceWorker;
+let referenceSearchId = 0;
+const referenceRequests = new Map();
+let localMatches = [];
+let referenceTotals = [0, 0];
+let referenceSearchActive = false;
 let matches = [];
 let visibleCounts = [];
 const pageSize = 5;
@@ -99,12 +106,12 @@ async function removeFile(id, control) {
 
 function status(message) {
   $('status').removeAttribute('title');
-  const newFiles = [...files.keys()].some(id => !index.fileIds.includes(id));
+  const newFiles = [...files.values()].some(file => !file.parts && !index.fileIds.includes(file.id));
   $('status').textContent = message ?? (index.rows.length
     ? index.rows.length + ' indexed ' + index.granularity + ' · ' + embedders[index.embedder].name +
       (newFiles ? ' · New files waiting to be indexed' : '') +
       (index.embedder !== selectedEmbedder || index.granularity !== granularity ? ' · Rerun to apply settings' : '')
-    : 'No index yet');
+    : loadedBooks().length ? 'Reference books loaded · Prebuilt sentence indexes' : 'No index yet');
   $('run').disabled = busy || !ready || !files.size;
   $('examples').disabled = !ready || loadingExamples || examples.every(file => files.has(file.id));
 }
@@ -152,11 +159,18 @@ function drawNavigation() {
 }
 
 function openFile(fileId, key, newTab = false) {
-  if (!files.has(fileId)) return;
+  const file = files.get(fileId);
+  if (!file) return;
   let tab = !newTab && (active?.fileId === fileId ? active : tabs.find(item => item.fileId === fileId));
   if (!tab) {
     tab = { fileId, scroll: 0 };
     tabs.push(tab);
+  }
+  if (file.parts && key) {
+    const [part, row] = key.split(':');
+    const page = Math.floor(Number(row) / referencePageSize);
+    if (tab.part !== part || tab.page !== page) tab.scroll = 0;
+    Object.assign(tab, { part, page });
   }
   activate(tab, key);
 }
@@ -174,6 +188,7 @@ function activate(tab, key) {
   viewer.hidden = !tab;
   $('empty').hidden = Boolean(tab);
   const revision = ++renderRevision;
+  $('reference-nav').hidden = true;
   viewer.onload = () => {
     if (!tab || revision !== renderRevision) return;
     const doc = viewer.contentDocument;
@@ -204,9 +219,62 @@ function activate(tab, key) {
     });
     doc.addEventListener('pointerdown', hideMenu);
   };
-  if (tab) viewer.srcdoc = prepareFile(files.get(tab.fileId)).page;
-  else viewer.removeAttribute('srcdoc');
+  if (!tab) {
+    viewer.removeAttribute('srcdoc');
+    return;
+  }
+  const file = files.get(tab.fileId);
+  if (!file.parts) {
+    viewer.srcdoc = prepareFile(file).page;
+    return;
+  }
+  const part = tab.part ?? file.parts[0];
+  const page = tab.page ?? 0;
+  Object.assign(tab, { part, page });
+  viewer.hidden = true;
+  renderReference(file, part, page).then(content => {
+    if (revision !== renderRevision) return;
+    tab.reference = content;
+    viewer.hidden = false;
+    viewer.srcdoc = content.page;
+    showReferenceNavigation(tab, file);
+  }).catch(error => {
+    if (revision === renderRevision) status(error.message);
+  });
 }
+
+function showReferenceNavigation(tab, file) {
+  const partIndex = file.parts.indexOf(tab.part);
+  $('reference-nav').hidden = false;
+  $('reference-location').textContent =
+    (file.parts.length > 1 ? 'Part ' + (partIndex + 1) + ' of ' + file.parts.length + ' · ' : '') +
+    'Page ' + (tab.page + 1) + ' of ' + tab.reference.pages;
+  $('reference-prev').disabled = partIndex === 0 && tab.page === 0;
+  $('reference-next').disabled = partIndex === file.parts.length - 1 && tab.page + 1 === tab.reference.pages;
+}
+
+async function turnReferencePage(direction) {
+  const tab = active;
+  const file = files.get(tab?.fileId);
+  if (!file?.parts || !tab.reference) return;
+  try {
+    let { part, page } = tab;
+    page += direction;
+    if (page < 0 || page >= tab.reference.pages) {
+      part = file.parts[file.parts.indexOf(part) + direction];
+      if (!part) return;
+      const manifest = await referenceJson('manifest.json');
+      page = direction < 0 ? manifest[part].pages - 1 : 0;
+    }
+    if (active !== tab) return;
+    Object.assign(tab, { part, page });
+    activate(tab, part + ':' + page * referencePageSize);
+  } catch (error) {
+    status(error.message);
+  }
+}
+$('reference-prev').onclick = () => turnReferencePage(-1);
+$('reference-next').onclick = () => turnReferencePage(1);
 
 function textOffset(doc, node, offset) {
   const range = doc.createRange();
@@ -235,7 +303,8 @@ function selectionPin(doc, fileId) {
       overlap.add(node.dataset.sentence ?? node.dataset.block);
     }
   }
-  return { fileId, start, end, overlap: [...overlap], text };
+  return { fileId, start, end, overlap: [...overlap], text, location: active?.reference && active.part + ':' + active.page,
+    units: active?.reference?.sentences };
 }
 
 function paintPin() {
@@ -244,7 +313,8 @@ function paintPin() {
   const highlights = win?.CSS?.highlights;
   if (!highlights || !doc?.body) return;
   highlights.delete('pinned');
-  if (!pin?.fileId || pin.fileId !== active?.fileId) return;
+  if (!pin?.fileId || pin.fileId !== active?.fileId ||
+      (pin.location && pin.location !== active.part + ':' + active.page)) return;
   const range = doc.createRange();
   const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
   let offset = 0;
@@ -321,6 +391,39 @@ function embed(texts, embedder, query = false) {
   });
 }
 
+function loadedBooks() {
+  return [...files.values()].filter(file => file.parts);
+}
+
+function queryReferences(data) {
+  if (!referenceWorker) {
+    referenceWorker = new Worker('./reference-worker.js', { type: 'module' });
+    referenceWorker.onmessage = ({ data: response }) => {
+      const request = referenceRequests.get(response.id);
+      if (!request) return;
+      referenceRequests.delete(response.id);
+      if (response.error) request.reject(new Error(response.error));
+      else request.resolve(response);
+    };
+    referenceWorker.onerror = () => {
+      for (const request of referenceRequests.values()) request.reject(new Error('Reference search worker failed.'));
+      referenceRequests.clear();
+      referenceWorker.terminate();
+      referenceWorker = undefined;
+    };
+  }
+  return new Promise((resolve, reject) => {
+    const id = ++referenceSearchId;
+    referenceRequests.set(id, { resolve, reject });
+    referenceWorker.postMessage({ ...data, id });
+  });
+}
+
+function mergeMatches(referenceMatches) {
+  matches = localMatches.map((bucket, i) =>
+    bucket.slice(0, visibleCounts[i]).concat(referenceMatches[i]).sort((a, b) => b.score - a.score));
+}
+
 async function search() {
   const revision = ++searchRevision;
   const output = $('results');
@@ -331,24 +434,41 @@ async function search() {
   if (!pin) return;
   const selected = pin;
   const snapshot = index;
-  if (!snapshot.rows.length) {
-    output.textContent = 'Run the vectorizer to find related passages.';
+  const books = loadedBooks();
+  const useReference = books.length && granularity === 'sentences' && embedders[selectedEmbedder].model;
+  const model = useReference ? selectedEmbedder : snapshot.embedder;
+  const localRows = useReference && (snapshot.embedder !== model || snapshot.granularity !== 'sentences')
+    ? [] : snapshot.rows;
+  if (!localRows.length && !useReference) {
+    output.textContent = books.length
+      ? 'Choose Sentences and MiniLM or BGE Small to search the reference books.'
+      : 'Run the vectorizer to find related passages.';
     return;
   }
-  output.textContent = 'Finding related passages…';
+  output.textContent = useReference ? 'Searching the reference indexes…' : 'Finding related passages…';
   try {
     let input = selected.text;
-    if (selected.fileId && embedders[snapshot.embedder].model) {
-      const file = prepareFile(files.get(selected.fileId));
-      const units = snapshot.granularity === 'sentences' ? file.sentences : file.blocks;
-      const overlapping = new Set(selected.overlap);
-      const first = units.findIndex(unit => overlapping.has(unit.key));
-      const last = units.findLastIndex(unit => overlapping.has(unit.key));
-      input = context(input, units[first]?.heading, units[first - 1]?.text, last < 0 ? undefined : units[last + 1]?.text);
+    if (selected.fileId && embedders[model].model) {
+      const file = files.get(selected.fileId);
+      if (file) {
+        const units = selected.units ?? ((useReference || snapshot.granularity === 'sentences')
+          ? prepareFile(file).sentences : prepareFile(file).blocks);
+        const overlapping = new Set(selected.overlap);
+        const first = units.findIndex(unit => overlapping.has(unit.key));
+        const last = units.findLastIndex(unit => overlapping.has(unit.key));
+        input = context(input, units[first]?.heading, units[first - 1]?.text, last < 0 ? undefined : units[last + 1]?.text);
+      }
     }
-    const [query] = await embed([input], snapshot.embedder, true);
+    const [query] = await embed([input], model, true);
     if (revision !== searchRevision) return;
-    matches = rank(snapshot.rows, selected, query);
+    const result = useReference
+      ? await queryReferences({ books, model, pin: { fileId: selected.fileId, overlap: selected.overlap }, query, counts: visibleCounts })
+      : { results: [[], []], totals: [0, 0] };
+    if (revision !== searchRevision) return;
+    localMatches = rank(localRows, selected, query);
+    referenceTotals = result.totals;
+    referenceSearchActive = Boolean(useReference);
+    mergeMatches(result.results);
     drawMatchLists();
   } catch (error) {
     if (revision === searchRevision) output.textContent = 'Search failed. ' + error.message;
@@ -396,11 +516,24 @@ function drawResults(title, section) {
     };
     groups.get(match.fileId).append(hit);
   }
-  if (visibleCounts[section] < results.length) {
-    const more = button('See More', () => {
+  if (visibleCounts[section] < localMatches[section].length + referenceTotals[section]) {
+    const more = button('See More', async () => {
+      more.disabled = true;
+      const revision = searchRevision;
       visibleCounts[section] += pageSize;
-      drawMatchLists();
-      document.getElementById('more-' + section)?.focus();
+      try {
+        const result = referenceSearchActive
+          ? await queryReferences({ counts: visibleCounts }) : { results: [[], []] };
+        if (revision !== searchRevision) return;
+        mergeMatches(result.results);
+        drawMatchLists();
+        document.getElementById('more-' + section)?.focus();
+      } catch (error) {
+        if (revision !== searchRevision) return;
+        visibleCounts[section] -= pageSize;
+        status(error.message);
+        more.disabled = false;
+      }
     }, 'more');
     more.id = 'more-' + section;
     more.setAttribute('aria-label', 'See More · ' + title);
@@ -411,7 +544,13 @@ function drawResults(title, section) {
 async function run() {
   if (busy || !files.size) return;
   busy = true;
-  const snapshot = [...files.values()];
+  const snapshot = [...files.values()].filter(file => !file.parts);
+  if (!snapshot.length) {
+    busy = false;
+    status();
+    await search();
+    return;
+  }
   const embedder = selectedEmbedder;
   const config = embedders[embedder];
   const unit = granularity;
@@ -468,11 +607,14 @@ async function loadExamples() {
   let firstAdded;
   let failure;
   try {
+    await referenceJson('manifest.json');
     for (const example of examples) {
       if (files.has(example.id)) continue;
-      await addDocument(example.id, example.name, example.html);
+      await storage('files', 'put', example);
+      files.set(example.id, example);
       firstAdded ??= example.id;
     }
+    if (pin) search();
   } catch (error) {
     failure = 'Could not load examples. ' + error.message;
   } finally {
@@ -546,6 +688,7 @@ function saveSetting(id, getValue, setValue) {
     if (!busy) status();
     try {
       await storage('state', 'put', choice, id);
+      if (loadedBooks().length && pin) search();
     } catch (error) {
       if (getValue() === choice) {
         setValue(previous);
@@ -588,7 +731,7 @@ const initialized = (async () => {
       embedder: Object.hasOwn(embedders, savedIndex.embedder) ? savedIndex.embedder : defaultEmbedder,
     }, new Set(files.keys()));
     if (Object.hasOwn(embedders, savedEmbedder)) selectedEmbedder = savedEmbedder;
-    if (savedGranularity === 'sentences') granularity = savedGranularity;
+    if (savedGranularity === 'passages') granularity = savedGranularity;
     showSettings();
     ready = true;
     drawNavigation();

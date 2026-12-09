@@ -58,3 +58,5 @@ dialog p { color:var(--muted); }
 #query::placeholder { color:var(--muted); }
 #query:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
 #pin { max-height:9em; overflow:auto; white-space:pre-wrap; }
+
+.reference-nav { display:flex; gap:10px; align-items:center; justify-content:center; padding:6px; border-bottom:1px solid var(--line); }
