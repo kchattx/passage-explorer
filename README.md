@@ -17,6 +17,10 @@ Choose an embedder and an indexing granularity in **Settings**, then rerun the v
 - **MiniLM** and **BGE Small** are semantic models. The worker downloads Transformers.js and model weights when needed. Both use passage text, its heading, and excerpts from adjacent passages.
 - **Word frequency** compares normalized word counts. **Character trigrams** compare normalized counts of overlapping three-character sequences within words. Both compare the passage text itself and require no model download. Similarity percentages express cosine similarity. Browser storage, available memory, and inference speed determine practical workspace size.
 
+## Search with typed text
+
+Type any text into the search bar and press Enter. The text becomes the active pin and searches the last completed index across all files. Matching passages or sentences can be opened and highlighted just like results from a document selection.
+
 ## Example workspace
 
 Click **Load Examples** for three short, original readings inspired by [NASA Glenn's *What Is Microgravity?*](https://www.nasa.gov/centers-and-facilities/glenn/what-is-microgravity/), [OpenStax's *Satellite Orbits and Energy*](https://openstax.org/books/university-physics-volume-1/pages/13-4-satellite-orbits-and-energy), and [Einstein Online's *The Elevator, the Rocket, and Gravity*](https://www.einstein-online.info/en/spotlight/equivalence_principle/).

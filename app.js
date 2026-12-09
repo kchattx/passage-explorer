@@ -242,7 +242,7 @@ function paintPin() {
   const highlights = win?.CSS?.highlights;
   if (!highlights || !doc?.body) return;
   highlights.delete('pinned');
-  if (!pin || pin.fileId !== active?.fileId) return;
+  if (!pin?.fileId || pin.fileId !== active?.fileId) return;
   const range = doc.createRange();
   const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
   let offset = 0;
@@ -335,14 +335,15 @@ async function search() {
   }
   output.textContent = 'Finding related passages…';
   try {
-    const file = prepareFile(files.get(selected.fileId));
-    const units = snapshot.granularity === 'sentences' ? file.sentences : file.blocks;
-    const overlapping = new Set(selected.overlap);
-    const first = units.findIndex(unit => overlapping.has(unit.key));
-    const last = units.findLastIndex(unit => overlapping.has(unit.key));
-    const input = embedders[snapshot.embedder].model
-      ? context(selected.text, units[first]?.heading, units[first - 1]?.text, last < 0 ? undefined : units[last + 1]?.text)
-      : selected.text;
+    let input = selected.text;
+    if (selected.fileId && embedders[snapshot.embedder].model) {
+      const file = prepareFile(files.get(selected.fileId));
+      const units = snapshot.granularity === 'sentences' ? file.sentences : file.blocks;
+      const overlapping = new Set(selected.overlap);
+      const first = units.findIndex(unit => overlapping.has(unit.key));
+      const last = units.findLastIndex(unit => overlapping.has(unit.key));
+      input = context(input, units[first]?.heading, units[first - 1]?.text, last < 0 ? undefined : units[last + 1]?.text);
+    }
     const [query] = await embed([input], snapshot.embedder, true);
     if (revision !== searchRevision) return;
     matches = rank(snapshot.rows, selected, query);
@@ -354,8 +355,8 @@ async function search() {
 
 function drawMatchLists() {
   $('results').replaceChildren();
-  drawResults('Current file', 0);
-  drawResults('Other workspace files', 1);
+  if (pin.fileId) drawResults('Current file', 0);
+  drawResults(pin.fileId ? 'Other workspace files' : 'Workspace results', 1);
   paintMatches();
 }
 
@@ -546,6 +547,16 @@ function saveSetting(id, getValue, setValue) {
 }
 saveSetting('embedder', () => selectedEmbedder, value => { selectedEmbedder = value; });
 saveSetting('granularity', () => granularity, value => { granularity = value; });
+$('query-form').onsubmit = async event => {
+  event.preventDefault();
+  const text = $('query').value.trim();
+  if (!text) {
+    $('query').focus();
+    return;
+  }
+  await initialized;
+  if (ready) setPin({ text, overlap: [] });
+};
 $('clear').onclick = () => setPin(undefined);
 document.addEventListener('dragover', event => event.preventDefault());
 document.addEventListener('drop', event => {

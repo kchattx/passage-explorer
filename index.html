@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Passage Explorer</title>
-<link rel="stylesheet" href="./style.css">
-<script type="module" src="./app.js?v=examples-1"></script>
+<link rel="stylesheet" href="./style.css?v=query-1">
+<script type="module" src="./app.js?v=query-1"></script>
 </head>
 <body>
 <header>
@@ -24,6 +24,10 @@
     <div id="file-list"></div>
   </aside>
   <section class="editor" aria-label="Document viewer">
+    <form id="query-form" role="search" aria-label="Search workspace">
+      <input id="query" type="search" aria-label="Search workspace text" placeholder="Type a search query…" required>
+      <button type="submit">Search</button>
+    </form>
     <div id="tabs" class="tabs" aria-label="Open documents"></div>
     <div id="empty">
       <div class="empty-icon" aria-hidden="true">◇</div>
