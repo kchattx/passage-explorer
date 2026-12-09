@@ -27,9 +27,9 @@ Type any text into the search bar and press Enter. The text becomes the active p
 
 ## Example workspace
 
-Click **Load Examples** for three short, original readings inspired by [NASA Glenn's *What Is Microgravity?*](https://www.nasa.gov/centers-and-facilities/glenn/what-is-microgravity/), [OpenStax's *Satellite Orbits and Energy*](https://openstax.org/books/university-physics-volume-1/pages/13-4-satellite-orbits-and-energy), and [Einstein Online's *The Elevator, the Rocket, and Gravity*](https://www.einstein-online.info/en/spotlight/equivalence_principle/).
+Click **Load Examples** for seven selected entries from each of two historical reference works: [*The New Gresham Encyclopedia* (1922), Vol. I, Part 3](https://www.gutenberg.org/ebooks/34075) and [*Webster’s Revised Unabridged Dictionary* (1913), A–B](https://www.gutenberg.org/ebooks/660). The documents preserve the editions’ historical terminology and descriptions.
 
-Pin the opening paragraph under **Why the crew floats**. Compare how Word frequency and MiniLM rank the falling-lift explanation under **A thought experiment**. Use the same selection and indexing granularity, and rerun the vectorizer after switching embedders.
+Run the vectorizer and try searching for *instrument for measuring air pressure*. The encyclopedia describes Torricelli’s experiment, and the dictionary gives a concise definition of a barometer. Both documents also cover auroras, balloons, bamboo, and basalt.
 
 ## GitHub Pages
 
