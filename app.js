@@ -1,6 +1,7 @@
 import { documentPage, unitSelector } from './documents.js';
 import { context, rank } from './ranking.js';
 import { examples } from './examples.js';
+import { convertImport, importFormat } from './import-formats.js';
 import { defaultEmbedder, embedders } from './embedders.js';
 
 const $ = id => document.getElementById(id);
@@ -97,6 +98,7 @@ async function removeFile(id, control) {
 }
 
 function status(message) {
+  $('status').removeAttribute('title');
   const newFiles = [...files.keys()].some(id => !index.fileIds.includes(id));
   $('status').textContent = message ?? (index.rows.length
     ? index.rows.length + ' indexed ' + index.granularity + ' · ' + embedders[index.embedder].name +
@@ -484,28 +486,36 @@ async function loadExamples() {
 
 async function importFiles(items) {
   await initialized;
-  if (!ready) return;
+  if (!ready || !items.length) return;
   let opened = false;
-  let skipped = 0;
-  try {
-    for (const item of items) {
-      if (!/\.html?$/i.test(item.name) && item.type !== 'text/html') {
-        skipped++;
-        continue;
-      }
+  const failures = [];
+  for (const item of items) {
+    const format = importFormat(item);
+    if (!format) {
+      failures.push(item.name + ' · unsupported file type');
+      continue;
+    }
+    try {
+      if (!busy && format !== 'html') status('Converting ' + item.name + '…');
+      const { name, html } = await convertImport(item, format, (page, total) => {
+        if (!busy) status('Reading ' + item.name + ' · page ' + page + ' of ' + total);
+      });
       const id = crypto.randomUUID();
-      await addDocument(id, item.name, await item.text());
+      await addDocument(id, name, html);
       if (!opened) {
         openFile(id);
         opened = true;
+      } else {
+        drawNavigation();
       }
+    } catch (error) {
+      failures.push(item.name + ' · ' + error.message);
     }
-    drawNavigation();
-    if (!busy) status(skipped ? 'Skipped ' + skipped + ' non-HTML files' : undefined);
-  } catch (error) {
-    drawNavigation();
-    status('Import stopped. ' + error.message);
   }
+  if (failures.length) {
+    status('Could not import ' + failures[0] + (failures.length > 1 ? ' · ' + (failures.length - 1) + ' more failed' : ''));
+    $('status').title = failures.join('\n');
+  } else if (!busy) status();
 }
 
 $('import').onclick = $('empty-import').onclick = () => $('files').click();
