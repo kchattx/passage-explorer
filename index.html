@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Passage Explorer</title>
-<link rel="stylesheet" href="./style.css?v=walkthrough-1">
-<script type="module" src="./app.js?v=walkthrough-2"></script>
+<link rel="stylesheet" href="./style.css?v=mobile-1">
+<script type="module" src="./app.js?v=mobile-1"></script>
 </head>
 <body>
 <header>
@@ -18,25 +18,26 @@
     <input id="files" type="file" accept=".html,.htm,.pdf,.md,.markdown,.mdown,.mkd,.txt,text/html,text/plain,application/pdf,text/markdown,text/x-markdown" multiple hidden>
   </div>
 </header>
-<main>
-  <aside class="files" aria-label="Files">
+<main data-view="document">
+  <aside id="files-pane" class="files" aria-label="Files">
     <h2>Files <span id="count">0</span></h2>
     <div id="file-list"></div>
   </aside>
-  <section class="editor" aria-label="Document viewer">
-    <section id="walkthrough" aria-labelledby="walkthrough-title" hidden>
-      <h2 id="walkthrough-title" tabindex="-1"></h2>
-      <p id="walkthrough-description"></p>
-      <div class="walkthrough-actions">
-        <button id="walkthrough-next" class="primary" type="button"></button>
-        <button id="walkthrough-skip" type="button">Skip walkthrough</button>
-      </div>
-      <p id="walkthrough-status" role="status" hidden></p>
-    </section>
+  <section id="walkthrough" aria-labelledby="walkthrough-title" hidden>
+    <h2 id="walkthrough-title" tabindex="-1"></h2>
+    <p id="walkthrough-description"></p>
+    <div class="walkthrough-actions">
+      <button id="walkthrough-next" class="primary" type="button"></button>
+      <button id="walkthrough-skip" type="button">Skip walkthrough</button>
+    </div>
+    <p id="walkthrough-status" role="status" hidden></p>
+  </section>
+  <section id="document-pane" class="editor" aria-label="Document viewer">
     <form id="query-form" role="search" aria-label="Search workspace">
       <input id="query" type="search" aria-label="Search workspace text" placeholder="Type a search query…" required>
       <button type="submit">Search</button>
     </form>
+    <button id="pin-selection" type="button" hidden>Pin selected text</button>
     <div id="tabs" class="tabs" aria-label="Open documents"></div>
     <div id="reference-nav" class="reference-nav" hidden>
       <button id="reference-prev" type="button">Previous</button>
@@ -51,9 +52,10 @@
     </div>
     <iframe id="viewer" title="Document" sandbox="allow-same-origin" hidden></iframe>
   </section>
-  <aside id="related" aria-label="Related passages" hidden>
-    <h2>Related passages <button id="clear" title="Clear pin" aria-label="Clear pin">×</button></h2>
-    <blockquote id="pin"></blockquote>
+  <aside id="related" aria-label="Related passages" data-empty>
+    <h2>Related passages <button id="clear" title="Clear pin" aria-label="Clear pin" hidden>×</button></h2>
+    <p id="related-empty">Search or pin text in Document to find related passages.</p>
+    <blockquote id="pin" hidden></blockquote>
     <div id="search-progress" hidden>
       <label id="search-progress-label" for="search-progress-bar"></label>
       <progress id="search-progress-bar"></progress>
@@ -61,6 +63,11 @@
     <div id="results" aria-live="polite"></div>
   </aside>
 </main>
+<nav id="mobile-views" aria-label="Workspace views">
+  <button type="button" data-view="files" aria-controls="files-pane" aria-pressed="false">Files</button>
+  <button type="button" data-view="document" aria-controls="document-pane" aria-pressed="true">Document</button>
+  <button type="button" data-view="related" aria-controls="related" aria-pressed="false">Related</button>
+</nav>
 <footer><span id="status" role="status">No index yet</span><span>Local workspace</span></footer>
 <dialog id="settings-dialog" aria-labelledby="settings-title">
   <h2 id="settings-title">Settings</h2>

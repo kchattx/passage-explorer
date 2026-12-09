@@ -158,6 +158,29 @@ function drawNavigation() {
   }));
 }
 
+const workspace = document.querySelector('main');
+const viewButtons = [...$('mobile-views').querySelectorAll('button[data-view]')];
+function showView(view) {
+  workspace.dataset.view = view;
+  for (const control of viewButtons) {
+    control.setAttribute('aria-pressed', String(control.dataset.view === view));
+  }
+  hideMenu();
+}
+for (const control of viewButtons) control.onclick = () => showView(control.dataset.view);
+
+const pinSelectionButton = $('pin-selection');
+let touchPin;
+pinSelectionButton.onpointerdown = event => {
+  touchPin = active && selectionPin(viewer.contentDocument, active.fileId);
+  if (touchPin) event.preventDefault();
+};
+pinSelectionButton.onclick = () => {
+  const selected = touchPin ?? (active && selectionPin(viewer.contentDocument, active.fileId));
+  touchPin = undefined;
+  if (selected) setPin(selected);
+};
+
 function openFile(fileId, key, newTab = false) {
   const file = files.get(fileId);
   if (!file) return;
@@ -172,6 +195,7 @@ function openFile(fileId, key, newTab = false) {
     if (tab.part !== part || tab.page !== page) tab.scroll = 0;
     Object.assign(tab, { part, page });
   }
+  showView('document');
   activate(tab, key);
 }
 
@@ -182,6 +206,8 @@ function prepareFile(file) {
 
 function activate(tab, key) {
   hideMenu();
+  touchPin = undefined;
+  pinSelectionButton.hidden = true;
   if (active) active.scroll = viewer.contentDocument?.scrollingElement?.scrollTop ?? active.scroll;
   active = tab;
   drawNavigation();
@@ -206,6 +232,10 @@ function activate(tab, key) {
     }
     paintPin();
     paintMatches();
+    doc.addEventListener('selectionchange', () => {
+      if (revision !== renderRevision) return;
+      pinSelectionButton.hidden = !doc.getSelection()?.toString().trim();
+    });
     doc.addEventListener('contextmenu', event => {
       const selection = selectionPin(doc, tab.fileId);
       if (!selection) return;
@@ -360,7 +390,11 @@ function showMenu(label, x, y, action) {
 
 function setPin(value, options) {
   pin = value;
-  $('related').hidden = !value;
+  $('related').toggleAttribute('data-empty', !value);
+  $('related-empty').hidden = Boolean(value);
+  $('clear').hidden = !value;
+  $('pin').hidden = !value;
+  if (value) showView('related');
   $('pin').textContent = value?.text ?? '';
   viewer.contentDocument?.getSelection()?.removeAllRanges();
   paintPin();
@@ -766,7 +800,7 @@ const walkthroughSteps = [
   },
   {
     title: 'Explore your own questions',
-    description: 'Type another question, or select text in a document, right-click, and choose Pin selected text to look for connections from that passage. To search your own documents, use Import files, then Run Vectorizer. Try another embedder in Settings to see how it ranks the same text.',
+    description: 'Type another question or select text in a document and choose Pin selected text to find connections from that passage. On desktop, right-click your selection to find that action. To search your own documents, use Import files, then Run Vectorizer. Try another embedder in Settings to see how it ranks the same text.',
     action: 'Finish walkthrough',
   },
 ];
