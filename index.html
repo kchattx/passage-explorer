@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Passage Explorer</title>
-<link rel="stylesheet" href="./style.css?v=download-progress-1">
-<script type="module" src="./app.js?v=download-progress-1"></script>
+<link rel="stylesheet" href="./style.css?v=walkthrough-1">
+<script type="module" src="./app.js?v=walkthrough-1"></script>
 </head>
 <body>
 <header>
@@ -24,6 +24,15 @@
     <div id="file-list"></div>
   </aside>
   <section class="editor" aria-label="Document viewer">
+    <section id="walkthrough" aria-labelledby="walkthrough-title" hidden>
+      <h2 id="walkthrough-title" tabindex="-1"></h2>
+      <p id="walkthrough-description"></p>
+      <div class="walkthrough-actions">
+        <button id="walkthrough-next" class="primary" type="button"></button>
+        <button id="walkthrough-skip" type="button">Skip walkthrough</button>
+      </div>
+      <p id="walkthrough-status" role="status" hidden></p>
+    </section>
     <form id="query-form" role="search" aria-label="Search workspace">
       <input id="query" type="search" aria-label="Search workspace text" placeholder="Type a search query…" required>
       <button type="submit">Search</button>
@@ -66,6 +75,7 @@
     </select>
     <p id="granularity-description">Sentences give each sentence its own score, result link, and highlight.</p>
     <p>The next run uses these settings. Searches use the last completed index.</p>
+    <button id="walkthrough-replay" type="button">Replay walkthrough</button>
     <button value="done" class="primary">Done</button>
   </form>
 </dialog>

@@ -358,13 +358,13 @@ function showMenu(label, x, y, action) {
   menu.focus();
 }
 
-function setPin(value) {
+function setPin(value, options) {
   pin = value;
   $('related').hidden = !value;
   $('pin').textContent = value?.text ?? '';
   viewer.contentDocument?.getSelection()?.removeAllRanges();
   paintPin();
-  search();
+  return search(options);
 }
 
 function setSearchProgress(progress, model) {
@@ -451,7 +451,7 @@ function mergeMatches(referenceMatches) {
     bucket.slice(0, visibleCounts[i]).concat(referenceMatches[i]).sort((a, b) => b.score - a.score));
 }
 
-async function search() {
+async function search({ demo = false } = {}) {
   const revision = ++searchRevision;
   setSearchProgress();
   const output = $('results');
@@ -463,12 +463,12 @@ async function search() {
   const selected = pin;
   const snapshot = index;
   const books = loadedBooks();
-  const useReference = books.length && granularity === 'sentences' && embedders[selectedEmbedder].model;
-  const model = useReference ? selectedEmbedder : snapshot.embedder;
+  const useReference = books.length && (demo || (granularity === 'sentences' && embedders[selectedEmbedder].model));
+  const model = demo ? defaultEmbedder : useReference ? selectedEmbedder : snapshot.embedder;
   const onProgress = progress => {
     if (revision === searchRevision) setSearchProgress(progress, model);
   };
-  const localRows = useReference && (snapshot.embedder !== model || snapshot.granularity !== 'sentences')
+  const localRows = demo || (useReference && (snapshot.embedder !== model || snapshot.granularity !== 'sentences'))
     ? [] : snapshot.rows;
   if (!localRows.length && !useReference) {
     output.textContent = books.length
@@ -502,6 +502,7 @@ async function search() {
     referenceSearchActive = Boolean(useReference);
     mergeMatches(result.results);
     drawMatchLists();
+    return matches[1][0];
   } catch (error) {
     if (revision === searchRevision) output.textContent = 'Search failed. ' + error.message;
   } finally {
@@ -634,7 +635,7 @@ async function addDocument(id, name, html) {
   files.set(id, file);
 }
 
-async function loadExamples() {
+async function loadExamples(refreshSearch = true) {
   if (!ready || loadingExamples) return;
   loadingExamples = true;
   $('examples').disabled = true;
@@ -648,7 +649,8 @@ async function loadExamples() {
       files.set(example.id, example);
       firstAdded ??= example.id;
     }
-    if (pin) search();
+    if (pin && refreshSearch) search();
+    return true;
   } catch (error) {
     failure = 'Could not load examples. ' + error.message;
   } finally {
@@ -701,7 +703,7 @@ $('files').onchange = event => {
   importFiles(items);
 };
 $('run').onclick = run;
-$('examples').onclick = loadExamples;
+$('examples').onclick = () => loadExamples();
 $('settings').onclick = () => $('settings-dialog').showModal();
 for (const [id, config] of Object.entries(embedders)) {
   $('embedder').add(new Option(config.name, id));
@@ -744,6 +746,112 @@ $('query-form').onsubmit = async event => {
   await initialized;
   if (ready) setPin({ text, overlap: [] });
 };
+const sampleQuery = 'What instrument measures atmospheric pressure?';
+const walkthroughSteps = [
+  {
+    title: 'Explore how text connects',
+    description: 'Passage Explorer uses mathematical models called embedders to compare pieces of text. Try a question to see what a model treats as related, or use it to find relevant information in a document. The example encyclopedia and dictionary come with a ready-to-search index.',
+    action: 'Load example books',
+  },
+  {
+    title: 'Search by meaning',
+    description: 'Try “' + sampleQuery + '” with MiniLM. The model turns the question into numbers and compares them with the numbers it calculated for each sentence. The first search may download about 254 MB of example indexes and the model weights. You can follow its progress in Related passages.',
+    action: 'Run sample query',
+  },
+  {
+    title: 'Read a match in context',
+    description: 'The percentage shows how similar the model found the text to your query. Read the surrounding text to decide whether it answers your question. Open a match to jump to its highlighted sentence, or use See More to explore additional results.',
+    action: 'Open a match',
+  },
+  {
+    title: 'Explore your own questions',
+    description: 'Type another question, or select text in a document, right-click, and choose Pin selected text to look for connections from that passage. To search your own documents, use Import files, then Run Vectorizer. Try another embedder in Settings to see how it ranks the same text.',
+    action: 'Finish walkthrough',
+  },
+];
+let walkthroughStep = 0;
+let walkthroughRevision = 0;
+let sampleMatch;
+
+function showWalkthroughStep(focus = false) {
+  const step = walkthroughSteps[walkthroughStep];
+  $('walkthrough').hidden = false;
+  $('walkthrough-title').textContent = step.title;
+  $('walkthrough-description').textContent = step.description;
+  $('walkthrough-next').textContent = step.action;
+  $('walkthrough-next').disabled = false;
+  setWalkthroughStatus();
+  if (focus) $('walkthrough-title').focus();
+}
+
+function setWalkthroughStatus(message) {
+  const feedback = $('walkthrough-status');
+  feedback.hidden = !message;
+  feedback.textContent = message ?? '';
+}
+
+function startWalkthrough(focus) {
+  walkthroughRevision++;
+  walkthroughStep = 0;
+  sampleMatch = undefined;
+  showWalkthroughStep(focus);
+}
+
+function finishWalkthrough() {
+  walkthroughRevision++;
+  $('walkthrough').hidden = true;
+  setWalkthroughStatus();
+  $('query').focus();
+  storage('state', 'put', true, 'walkthroughSeen')
+    .catch(error => status('Could not save walkthrough preference. ' + error.message));
+}
+
+$('walkthrough-skip').onclick = finishWalkthrough;
+$('walkthrough-replay').onclick = () => {
+  $('settings-dialog').close();
+  startWalkthrough(true);
+};
+$('walkthrough-next').onclick = async () => {
+  const revision = walkthroughRevision;
+  const next = $('walkthrough-next');
+  next.disabled = true;
+  if (walkthroughStep === 0) {
+    setWalkthroughStatus('Opening the example books…');
+    const loaded = await loadExamples(false);
+    if (revision !== walkthroughRevision) return;
+    if (!loaded) {
+      setWalkthroughStatus('The example books could not be loaded. Try again in a moment.');
+      next.disabled = false;
+      return;
+    }
+  } else if (walkthroughStep === 1) {
+    setWalkthroughStatus('Watch Related passages for search and download progress.');
+    const loaded = examples.every(book => files.has(book.id)) || await loadExamples(false);
+    if (revision !== walkthroughRevision) return;
+    if (!loaded) {
+      setWalkthroughStatus('The example books could not be loaded. Try again in a moment.');
+      next.disabled = false;
+      return;
+    }
+    $('query').value = sampleQuery;
+    const match = await setPin({ text: sampleQuery, overlap: [] }, { demo: true });
+    if (revision !== walkthroughRevision) return;
+    if (!match) {
+      setWalkthroughStatus('The sample query didn’t finish. You can try it again.');
+      next.disabled = false;
+      return;
+    }
+    sampleMatch = match;
+  } else if (walkthroughStep === 2) {
+    if (files.has(sampleMatch.fileId)) openFile(sampleMatch.fileId, sampleMatch.key);
+  } else {
+    finishWalkthrough();
+    return;
+  }
+  walkthroughStep++;
+  showWalkthroughStep(true);
+};
+
 $('clear').onclick = () => setPin(undefined);
 document.addEventListener('dragover', event => event.preventDefault());
 document.addEventListener('drop', event => {
@@ -755,9 +863,9 @@ document.addEventListener('pointerdown', event => { if (event.target !== $('menu
 
 const initialized = (async () => {
   try {
-    const [savedFiles, savedIndex, savedEmbedder, savedGranularity] = await Promise.all([
+    const [savedFiles, savedIndex, savedEmbedder, savedGranularity, walkthroughSeen] = await Promise.all([
       storage('files', 'getAll'), storage('state', 'get', 'index'), storage('state', 'get', 'embedder'),
-      storage('state', 'get', 'granularity'),
+      storage('state', 'get', 'granularity'), storage('state', 'get', 'walkthroughSeen'),
     ]);
     for (const file of savedFiles) files.set(file.id, file);
     if (savedIndex) index = indexForFiles({
@@ -770,6 +878,7 @@ const initialized = (async () => {
     ready = true;
     drawNavigation();
     status();
+    if (!walkthroughSeen) startWalkthrough(false);
   } catch (error) {
     status('Browser storage unavailable. ' + error.message);
   }
