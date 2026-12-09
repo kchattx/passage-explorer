@@ -1,6 +1,6 @@
 import { documentPage, unitSelector } from './documents.js?v=full-reference-1';
 import { context, rank } from './ranking.js';
-import { referenceBooks, referenceJson, referencePageSize, renderReference } from './references.js';
+import { referenceBooks, referenceJson, referencePageSize, renderReference } from './references.js?v=download-progress-1';
 const examples = referenceBooks;
 import { convertImport, importFormat } from './import-formats.js?v=text-1';
 import { defaultEmbedder, embedders } from './embedders.js';
@@ -367,12 +367,35 @@ function setPin(value) {
   search();
 }
 
-function embed(texts, embedder, query = false) {
+function setSearchProgress(progress, model) {
+  const panel = $('search-progress');
+  panel.hidden = !progress;
+  if (!progress) return;
+  const bar = $('search-progress-bar');
+  const label = $('search-progress-label');
+  const stage = progress.stage === 'index' ? 'reference index' : 'model weights';
+  const action = progress.stage === 'index' || progress.loaded > 0 ? 'Downloading' : 'Preparing';
+  label.textContent = action + ' ' + embedders[model].name + ' ' + stage;
+  if (progress.total > 0) {
+    bar.max = progress.total;
+    bar.value = Math.min(progress.loaded, progress.total);
+    const mb = bytes => (bytes / 1000000).toFixed(1);
+    label.textContent += ' · ' + mb(progress.loaded) + ' / ' + mb(progress.total) + ' MB';
+  } else {
+    bar.removeAttribute('value');
+  }
+}
+
+function embed(texts, embedder, query = false, onProgress) {
   if (!worker) {
-    worker = new Worker('./vectorizer.js', { type: 'module' });
+    worker = new Worker('./vectorizer.js?v=download-progress-1', { type: 'module' });
     worker.onmessage = ({ data }) => {
       const request = pending.get(data.id);
       if (!request) return;
+      if (data.progress) {
+        request.onProgress?.(data.progress);
+        return;
+      }
       pending.delete(data.id);
       if (data.error) request.reject(new Error(data.error));
       else request.resolve(data.vectors);
@@ -386,7 +409,7 @@ function embed(texts, embedder, query = false) {
   }
   return new Promise((resolve, reject) => {
     const id = ++modelRequest;
-    pending.set(id, { resolve, reject });
+    pending.set(id, { resolve, reject, onProgress });
     worker.postMessage({ id, texts, embedder, query });
   });
 }
@@ -395,12 +418,16 @@ function loadedBooks() {
   return [...files.values()].filter(file => file.parts);
 }
 
-function queryReferences(data) {
+function queryReferences(data, onProgress) {
   if (!referenceWorker) {
-    referenceWorker = new Worker('./reference-worker.js', { type: 'module' });
+    referenceWorker = new Worker('./reference-worker.js?v=download-progress-1', { type: 'module' });
     referenceWorker.onmessage = ({ data: response }) => {
       const request = referenceRequests.get(response.id);
       if (!request) return;
+      if (response.progress) {
+        request.onProgress?.(response.progress);
+        return;
+      }
       referenceRequests.delete(response.id);
       if (response.error) request.reject(new Error(response.error));
       else request.resolve(response);
@@ -414,7 +441,7 @@ function queryReferences(data) {
   }
   return new Promise((resolve, reject) => {
     const id = ++referenceSearchId;
-    referenceRequests.set(id, { resolve, reject });
+    referenceRequests.set(id, { resolve, reject, onProgress });
     referenceWorker.postMessage({ ...data, id });
   });
 }
@@ -426,6 +453,7 @@ function mergeMatches(referenceMatches) {
 
 async function search() {
   const revision = ++searchRevision;
+  setSearchProgress();
   const output = $('results');
   matches = [];
   visibleCounts = [pageSize, pageSize];
@@ -437,6 +465,9 @@ async function search() {
   const books = loadedBooks();
   const useReference = books.length && granularity === 'sentences' && embedders[selectedEmbedder].model;
   const model = useReference ? selectedEmbedder : snapshot.embedder;
+  const onProgress = progress => {
+    if (revision === searchRevision) setSearchProgress(progress, model);
+  };
   const localRows = useReference && (snapshot.embedder !== model || snapshot.granularity !== 'sentences')
     ? [] : snapshot.rows;
   if (!localRows.length && !useReference) {
@@ -459,10 +490,11 @@ async function search() {
         input = context(input, units[first]?.heading, units[first - 1]?.text, last < 0 ? undefined : units[last + 1]?.text);
       }
     }
-    const [query] = await embed([input], model, true);
+    const [query] = await embed([input], model, true, onProgress);
     if (revision !== searchRevision) return;
+    setSearchProgress();
     const result = useReference
-      ? await queryReferences({ books, model, pin: { fileId: selected.fileId, overlap: selected.overlap }, query, counts: visibleCounts })
+      ? await queryReferences({ books, model, pin: { fileId: selected.fileId, overlap: selected.overlap }, query, counts: visibleCounts }, onProgress)
       : { results: [[], []], totals: [0, 0] };
     if (revision !== searchRevision) return;
     localMatches = rank(localRows, selected, query);
@@ -472,6 +504,8 @@ async function search() {
     drawMatchLists();
   } catch (error) {
     if (revision === searchRevision) output.textContent = 'Search failed. ' + error.message;
+  } finally {
+    if (revision === searchRevision) setSearchProgress();
   }
 }
 

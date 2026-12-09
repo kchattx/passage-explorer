@@ -10,11 +10,12 @@ export const referenceRoot = new URL('./references/v1/', import.meta.url);
 export const referencePageSize = 256;
 const memory = new Map();
 
-export async function referenceAsset(path) {
+export async function referenceAsset(path, onCacheMiss) {
   const url = new URL(path, referenceRoot);
   const cache = await globalThis.caches?.open('passage-reference-v1').catch(() => undefined);
   const cached = await cache?.match(url);
   if (cached) return cached;
+  onCacheMiss?.();
   const response = await fetch(url);
   if (!response.ok) throw new Error('Reference download unavailable (' + response.status + ').');
   // Keep a cached copy when browser storage permits it.

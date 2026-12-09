@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Passage Explorer</title>
-<link rel="stylesheet" href="./style.css?v=full-reference-1">
-<script type="module" src="./app.js?v=full-reference-1"></script>
+<link rel="stylesheet" href="./style.css?v=download-progress-1">
+<script type="module" src="./app.js?v=download-progress-1"></script>
 </head>
 <body>
 <header>
@@ -45,6 +45,10 @@
   <aside id="related" aria-label="Related passages" hidden>
     <h2>Related passages <button id="clear" title="Clear pin" aria-label="Clear pin">×</button></h2>
     <blockquote id="pin"></blockquote>
+    <div id="search-progress" hidden>
+      <label id="search-progress-label" for="search-progress-bar"></label>
+      <progress id="search-progress-bar"></progress>
+    </div>
     <div id="results" aria-live="polite"></div>
   </aside>
 </main>
