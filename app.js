@@ -717,6 +717,7 @@ showSettings();
 function saveSetting(id, getValue, setValue) {
   $(id).onchange = async event => {
     const choice = event.target.value;
+    const activePin = pin;
     await initialized;
     const previous = getValue();
     setValue(choice);
@@ -724,7 +725,7 @@ function saveSetting(id, getValue, setValue) {
     if (!busy) status();
     try {
       await storage('state', 'put', choice, id);
-      if (loadedBooks().length && pin) search();
+      if (activePin && activePin === pin && loadedBooks().length) search();
     } catch (error) {
       if (getValue() === choice) {
         setValue(previous);
