@@ -12,7 +12,7 @@ Open http://localhost:8000. Import one or more HTML documents, run the vectorize
 
 Documents and the completed embedding index live in IndexedDB for the current browser and origin. A successful reindex replaces the previous snapshot. Imported HTML is rendered as a restricted subset of HTML in a script-disabled iframe with a restrictive content policy. Bring self-contained, text-oriented documents.
 
-Choose an embedder in **Settings**, then rerun the vectorizer. Searches keep using the embedder that produced the last completed index.
+Choose an embedder and an indexing granularity in **Settings**, then rerun the vectorizer. Sentence mode ranks individual sentences and highlights only their text, including across inline formatting. Searches keep using the embedder that produced the last completed index.
 
 - **MiniLM** and **BGE Small** are semantic models. The worker downloads Transformers.js and model weights when needed. Both use passage text, its heading, and excerpts from adjacent passages.
 - **Word frequency** compares normalized word counts. **Character trigrams** compare normalized counts of overlapping three-character sequences within words. Both compare the passage text itself and require no model download. Similarity percentages express cosine similarity. Browser storage, available memory, and inference speed determine practical workspace size.

@@ -1,4 +1,4 @@
-import { documentPage } from './documents.js';
+import { documentPage, unitSelector } from './documents.js';
 import { context, rank } from './ranking.js';
 import { defaultEmbedder, embedders } from './embedders.js';
 
@@ -8,8 +8,9 @@ const files = new Map();
 const tabs = [];
 let active;
 let pin;
-let index = { rows: [], fileIds: [], embedder: defaultEmbedder };
+let index = { rows: [], fileIds: [], embedder: defaultEmbedder, granularity: 'passages' };
 let selectedEmbedder = defaultEmbedder;
+let granularity = 'passages';
 let matches = [];
 let visibleCounts = [];
 const pageSize = 5;
@@ -95,9 +96,9 @@ async function removeFile(id, control) {
 function status(message) {
   const newFiles = [...files.keys()].some(id => !index.fileIds.includes(id));
   $('status').textContent = message ?? (index.rows.length
-    ? index.rows.length + ' indexed passages · ' + embedders[index.embedder].name +
+    ? index.rows.length + ' indexed ' + index.granularity + ' · ' + embedders[index.embedder].name +
       (newFiles ? ' · New files waiting to be indexed' : '') +
-      (index.embedder !== selectedEmbedder ? ' · Rerun to use ' + embedders[selectedEmbedder].name : '')
+      (index.embedder !== selectedEmbedder || index.granularity !== granularity ? ' · Rerun to apply settings' : '')
     : 'No index yet');
   $('run').disabled = busy || !ready || !files.size;
 }
@@ -154,6 +155,11 @@ function openFile(fileId, key, newTab = false) {
   activate(tab, key);
 }
 
+function prepareFile(file) {
+  if (!file.sentences) Object.assign(file, documentPage(file.html));
+  return file;
+}
+
 function activate(tab, key) {
   hideMenu();
   if (active) active.scroll = viewer.contentDocument?.scrollingElement?.scrollTop ?? active.scroll;
@@ -172,9 +178,10 @@ function activate(tab, key) {
     doc.head.append(highlights);
     doc.scrollingElement.scrollTop = tab.scroll;
     if (key !== undefined) {
-      const match = [...doc.querySelectorAll('[data-block]')].find(node => node.dataset.block === key);
-      match?.setAttribute('data-jump', '');
-      match?.scrollIntoView({ block: 'center' });
+      const targets = [...doc.querySelectorAll(unitSelector)]
+        .filter(node => (node.dataset.sentence ?? node.dataset.block) === key);
+      for (const target of targets) target.setAttribute('data-jump', '');
+      targets[0]?.scrollIntoView({ block: 'center' });
     }
     paintPin();
     paintMatches();
@@ -191,7 +198,7 @@ function activate(tab, key) {
     });
     doc.addEventListener('pointerdown', hideMenu);
   };
-  if (tab) viewer.srcdoc = files.get(tab.fileId).page;
+  if (tab) viewer.srcdoc = prepareFile(files.get(tab.fileId)).page;
   else viewer.removeAttribute('srcdoc');
 }
 
@@ -209,25 +216,20 @@ function selectionPin(doc, fileId) {
   const range = selection.getRangeAt(0);
   const start = textOffset(doc, range.startContainer, range.startOffset);
   const end = textOffset(doc, range.endContainer, range.endOffset);
-  const overlap = [...doc.querySelectorAll('[data-block]')]
-    .filter(node => range.intersectsNode(node) && node.textContent.length)
-    .map(node => node.dataset.block);
-  // DOM ranges may intersect a block at a boundary without selecting its text.
-  for (const edge of new Set([overlap[0], overlap.at(-1)])) {
-    if (edge === undefined) continue;
-    const block = doc.querySelector('[data-block="' + edge + '"]');
-    const blockStart = textOffset(doc, block, 0);
-    if (start >= blockStart + block.textContent.length || end <= blockStart) {
-      overlap.splice(overlap.indexOf(edge), 1);
+  const overlap = new Set();
+  if (start < end) {
+    for (const node of doc.querySelectorAll(unitSelector)) {
+      if (!range.intersectsNode(node)) continue;
+      const atStart = node.contains(range.startContainer);
+      const atEnd = node.contains(range.endContainer);
+      if (atStart || atEnd) {
+        const nodeStart = textOffset(doc, node, 0);
+        if (nodeStart >= end || nodeStart + node.textContent.length <= start) continue;
+      }
+      overlap.add(node.dataset.sentence ?? node.dataset.block);
     }
   }
-  const blocks = files.get(fileId).blocks;
-  const first = Number(overlap[0]);
-  const last = Number(overlap.at(-1));
-  return {
-    fileId, start, end, overlap, text,
-    input: context(text, blocks[first]?.heading, blocks[first - 1]?.text, blocks[last + 1]?.text),
-  };
+  return { fileId, start, end, overlap: [...overlap], text };
 }
 
 function paintPin() {
@@ -263,8 +265,8 @@ function paintMatches() {
   const keys = new Set(matches.flatMap((bucket, i) => bucket.slice(0, visibleCounts[i])
     .filter(match => match.fileId === active?.fileId)
     .map(match => match.key)));
-  for (const block of doc.querySelectorAll('[data-block]')) {
-    block.toggleAttribute('data-related', keys.has(block.dataset.block));
+  for (const node of doc.querySelectorAll(unitSelector)) {
+    node.toggleAttribute('data-related', keys.has(node.dataset.sentence ?? node.dataset.block));
   }
 }
 
@@ -329,7 +331,14 @@ async function search() {
   }
   output.textContent = 'Finding related passages…';
   try {
-    const input = embedders[snapshot.embedder].model ? selected.input : selected.text;
+    const file = prepareFile(files.get(selected.fileId));
+    const units = snapshot.granularity === 'sentences' ? file.sentences : file.blocks;
+    const overlapping = new Set(selected.overlap);
+    const first = units.findIndex(unit => overlapping.has(unit.key));
+    const last = units.findLastIndex(unit => overlapping.has(unit.key));
+    const input = embedders[snapshot.embedder].model
+      ? context(selected.text, units[first]?.heading, units[first - 1]?.text, last < 0 ? undefined : units[last + 1]?.text)
+      : selected.text;
     const [query] = await embed([input], snapshot.embedder, true);
     if (revision !== searchRevision) return;
     matches = rank(snapshot.rows, selected, query);
@@ -398,9 +407,12 @@ async function run() {
   const snapshot = [...files.values()];
   const embedder = selectedEmbedder;
   const config = embedders[embedder];
+  const unit = granularity;
   const rows = [];
   for (const file of snapshot) {
-    file.blocks.forEach((block, i, blocks) => rows.push({
+    prepareFile(file);
+    const units = unit === 'sentences' ? file.sentences : file.blocks;
+    units.forEach((block, i, blocks) => rows.push({
       ...block, fileId: file.id,
       input: config.model ? context(block.text, block.heading, blocks[i - 1]?.text, blocks[i + 1]?.text) : block.text,
     }));
@@ -415,12 +427,12 @@ async function run() {
         row.vector = vectors[j];
         delete row.input;
       });
-      status('Indexed ' + Math.min(i + batch.length, rows.length) + ' of ' + rows.length + ' passages…');
+      status('Indexed ' + Math.min(i + batch.length, rows.length) + ' of ' + rows.length + ' ' + unit + '…');
     }
     const next = await writeWorkspace((documents, state, complete) => {
       const request = documents.getAllKeys();
       request.onsuccess = () => {
-        const saved = indexForFiles({ rows, fileIds: snapshot.map(file => file.id), embedder }, new Set(request.result));
+        const saved = indexForFiles({ rows, fileIds: snapshot.map(file => file.id), embedder, granularity: unit }, new Set(request.result));
         state.put(saved, 'index');
         complete(saved);
       };
@@ -475,28 +487,33 @@ $('settings').onclick = () => $('settings-dialog').showModal();
 for (const [id, config] of Object.entries(embedders)) {
   $('embedder').add(new Option(config.name, id));
 }
-function showEmbedder() {
+function showSettings() {
+  $('granularity').value = granularity;
   $('embedder').value = selectedEmbedder;
   $('embedder-description').textContent = embedders[selectedEmbedder].description;
 }
-showEmbedder();
-$('embedder').onchange = async event => {
-  await initialized;
-  const previous = selectedEmbedder;
-  const choice = event.target.value;
-  selectedEmbedder = choice;
-  showEmbedder();
-  if (!busy) status();
-  try {
-    await storage('state', 'put', choice, 'embedder');
-  } catch (error) {
-    if (selectedEmbedder === choice) {
-      selectedEmbedder = previous;
-      showEmbedder();
+showSettings();
+function saveSetting(id, getValue, setValue) {
+  $(id).onchange = async event => {
+    const choice = event.target.value;
+    await initialized;
+    const previous = getValue();
+    setValue(choice);
+    showSettings();
+    if (!busy) status();
+    try {
+      await storage('state', 'put', choice, id);
+    } catch (error) {
+      if (getValue() === choice) {
+        setValue(previous);
+        showSettings();
+      }
+      status('Could not save settings. ' + error.message);
     }
-    status('Could not save settings. ' + error.message);
-  }
-};
+  };
+}
+saveSetting('embedder', () => selectedEmbedder, value => { selectedEmbedder = value; });
+saveSetting('granularity', () => granularity, value => { granularity = value; });
 $('clear').onclick = () => setPin(undefined);
 document.addEventListener('dragover', event => event.preventDefault());
 document.addEventListener('drop', event => {
@@ -508,15 +525,18 @@ document.addEventListener('pointerdown', event => { if (event.target !== $('menu
 
 const initialized = (async () => {
   try {
-    const [savedFiles, savedIndex, savedEmbedder] = await Promise.all([
+    const [savedFiles, savedIndex, savedEmbedder, savedGranularity] = await Promise.all([
       storage('files', 'getAll'), storage('state', 'get', 'index'), storage('state', 'get', 'embedder'),
+      storage('state', 'get', 'granularity'),
     ]);
     for (const file of savedFiles) files.set(file.id, file);
     if (savedIndex) index = indexForFiles({
-      ...savedIndex, embedder: Object.hasOwn(embedders, savedIndex.embedder) ? savedIndex.embedder : defaultEmbedder,
+      ...savedIndex, granularity: savedIndex.granularity === 'sentences' ? 'sentences' : 'passages',
+      embedder: Object.hasOwn(embedders, savedIndex.embedder) ? savedIndex.embedder : defaultEmbedder,
     }, new Set(files.keys()));
     if (Object.hasOwn(embedders, savedEmbedder)) selectedEmbedder = savedEmbedder;
-    showEmbedder();
+    if (savedGranularity === 'sentences') granularity = savedGranularity;
+    showSettings();
     ready = true;
     drawNavigation();
     status();

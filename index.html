@@ -45,7 +45,13 @@
     <label for="embedder">Embedder</label>
     <select id="embedder"></select>
     <p id="embedder-description"></p>
-    <p>The next vectorizer run uses this embedder. Searches use the last completed index.</p>
+    <label for="granularity">Index and highlight</label>
+    <select id="granularity" aria-describedby="granularity-description">
+      <option value="passages">Passages</option>
+      <option value="sentences">Sentences</option>
+    </select>
+    <p id="granularity-description">Sentences give each sentence its own score, result link, and highlight.</p>
+    <p>The next run uses these settings. Searches use the last completed index.</p>
     <button value="done" class="primary">Done</button>
   </form>
 </dialog>
