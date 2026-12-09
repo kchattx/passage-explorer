@@ -12,6 +12,7 @@
   <div class="brand"><span aria-hidden="true">◇</span> Passage Explorer</div>
   <div class="actions">
     <button id="import">＋ Import HTML</button>
+    <button id="examples" disabled>Load Examples</button>
     <button id="settings" aria-haspopup="dialog">Settings</button>
     <button id="run" class="primary" disabled>Run Vectorizer</button>
     <input id="files" type="file" accept=".html,.htm,text/html" multiple hidden>
@@ -27,7 +28,7 @@
     <div id="empty">
       <div class="empty-icon" aria-hidden="true">◇</div>
       <h1>Open a document</h1>
-      <p>Drop HTML files here or import them to start exploring.</p>
+      <p>Import HTML files or load the three example documents to start exploring.</p>
       <button id="empty-import">Import HTML</button>
     </div>
     <iframe id="viewer" title="Document" sandbox="allow-same-origin" hidden></iframe>

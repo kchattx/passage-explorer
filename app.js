@@ -1,5 +1,6 @@
 import { documentPage, unitSelector } from './documents.js';
 import { context, rank } from './ranking.js';
+import { examples } from './examples.js';
 import { defaultEmbedder, embedders } from './embedders.js';
 
 const $ = id => document.getElementById(id);
@@ -16,6 +17,7 @@ let visibleCounts = [];
 const pageSize = 5;
 let busy = false;
 let ready = false;
+let loadingExamples = false;
 let renderRevision = 0;
 let searchRevision = 0;
 let worker;
@@ -87,6 +89,7 @@ async function removeFile(id, control) {
     if (pin?.fileId === id) setPin(undefined);
     else search();
     if (!busy) status();
+    else $('examples').disabled = loadingExamples || examples.every(file => files.has(file.id));
   } catch (error) {
     control.disabled = false;
     status('Could not remove file. ' + error.message);
@@ -101,6 +104,7 @@ function status(message) {
       (index.embedder !== selectedEmbedder || index.granularity !== granularity ? ' · Rerun to apply settings' : '')
     : 'No index yet');
   $('run').disabled = busy || !ready || !files.size;
+  $('examples').disabled = !ready || loadingExamples || examples.every(file => files.has(file.id));
 }
 
 function button(label, action, className) {
@@ -448,6 +452,35 @@ async function run() {
   }
 }
 
+async function addDocument(id, name, html) {
+  const file = { id, name, html, ...documentPage(html) };
+  await storage('files', 'put', file);
+  files.set(id, file);
+}
+
+async function loadExamples() {
+  if (!ready || loadingExamples) return;
+  loadingExamples = true;
+  $('examples').disabled = true;
+  let firstAdded;
+  let failure;
+  try {
+    for (const example of examples) {
+      if (files.has(example.id)) continue;
+      await addDocument(example.id, example.name, example.html);
+      firstAdded ??= example.id;
+    }
+  } catch (error) {
+    failure = 'Could not load examples. ' + error.message;
+  } finally {
+    loadingExamples = false;
+    if (firstAdded && !active) openFile(firstAdded);
+    else drawNavigation();
+    if (failure || !busy) status(failure);
+    else $('examples').disabled = examples.every(file => files.has(file.id));
+  }
+}
+
 async function importFiles(items) {
   await initialized;
   if (!ready) return;
@@ -459,12 +492,10 @@ async function importFiles(items) {
         skipped++;
         continue;
       }
-      const html = await item.text();
-      const file = { id: crypto.randomUUID(), name: item.name, html, ...documentPage(html) };
-      await storage('files', 'put', file);
-      files.set(file.id, file);
+      const id = crypto.randomUUID();
+      await addDocument(id, item.name, await item.text());
       if (!opened) {
-        openFile(file.id);
+        openFile(id);
         opened = true;
       }
     }
@@ -483,6 +514,7 @@ $('files').onchange = event => {
   importFiles(items);
 };
 $('run').onclick = run;
+$('examples').onclick = loadExamples;
 $('settings').onclick = () => $('settings-dialog').showModal();
 for (const [id, config] of Object.entries(embedders)) {
   $('embedder').add(new Option(config.name, id));

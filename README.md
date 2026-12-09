@@ -17,6 +17,12 @@ Choose an embedder and an indexing granularity in **Settings**, then rerun the v
 - **MiniLM** and **BGE Small** are semantic models. The worker downloads Transformers.js and model weights when needed. Both use passage text, its heading, and excerpts from adjacent passages.
 - **Word frequency** compares normalized word counts. **Character trigrams** compare normalized counts of overlapping three-character sequences within words. Both compare the passage text itself and require no model download. Similarity percentages express cosine similarity. Browser storage, available memory, and inference speed determine practical workspace size.
 
+## Example workspace
+
+Click **Load Examples** for three short, original readings inspired by [NASA Glenn's *What Is Microgravity?*](https://www.nasa.gov/centers-and-facilities/glenn/what-is-microgravity/), [OpenStax's *Satellite Orbits and Energy*](https://openstax.org/books/university-physics-volume-1/pages/13-4-satellite-orbits-and-energy), and [Einstein Online's *The Elevator, the Rocket, and Gravity*](https://www.einstein-online.info/en/spotlight/equivalence_principle/).
+
+Pin the opening paragraph under **Why the crew floats**. Compare how Word frequency and MiniLM rank the falling-lift explanation under **A thought experiment**. Use the same selection and indexing granularity, and rerun the vectorizer after switching embedders.
+
 ## GitHub Pages
 
 Set the repository's Pages source to **Deploy from a branch** and select **main / (root)**.
