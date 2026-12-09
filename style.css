@@ -38,3 +38,17 @@ blockquote { margin:14px; padding:8px 12px; border-left:2px solid var(--accent);
 .score { display:block; color:var(--accent); margin-bottom:4px; font-variant-numeric:tabular-nums; }
 footer { padding:0 14px; border-top:1px solid var(--line); font-size:12px; }
 .menu { position:fixed; z-index:10; box-shadow:0 5px 20px #0008; }
+
+.file-entry { display:flex; align-items:center; padding-right:5px; }
+.file-entry:has([aria-current="true"]) { background:#303c56; }
+.file-entry .row { min-width:0; flex:1; }
+.file-remove { display:grid; place-items:center; background:transparent; border:0; color:var(--muted); padding:5px; }
+.file-remove:hover { color:#ffd0d5; }
+.file-remove svg { width:14px; height:14px; }
+.more { width:100%; margin:4px 0; }
+dialog { width:min(420px,calc(100vw - 24px)); color:inherit; background:#202531; border:1px solid var(--line); border-radius:8px; padding:0; }
+dialog::backdrop { background:#12151caa; }
+dialog form { padding:16px; }
+dialog label { display:block; margin-bottom:7px; font-weight:600; }
+dialog select { width:100%; color:inherit; background:#282f3e; border:1px solid #3b455a; border-radius:5px; font:inherit; padding:7px; }
+dialog p { color:var(--muted); }

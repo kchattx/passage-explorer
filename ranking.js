@@ -1,17 +1,17 @@
 export function rank(index, pin, query) {
   const buckets = [[], []];
-  for (const row of index) {
+  const overlap = new Set(pin.overlap);
+  for (const { vector, ...row } of index) {
     const sameFile = row.fileId === pin.fileId;
-    if (sameFile && pin.overlap.includes(row.key)) continue;
-    const cosine = row.vector.reduce((sum, value, i) => sum + value * query[i], 0);
+    if (sameFile && overlap.has(row.key)) continue;
+    const cosine = ArrayBuffer.isView(vector) || Array.isArray(vector)
+      ? vector.reduce((sum, value, i) => sum + value * query[i], 0)
+      : Object.entries(query).reduce((sum, [word, value]) =>
+        sum + value * (Object.hasOwn(vector, word) ? vector[word] : 0), 0);
     const score = Math.max(-1, Math.min(1, cosine));
-    const bucket = buckets[sameFile ? 0 : 1];
-    const position = bucket.findIndex(result => result.score < score);
-    if (position !== -1) bucket.splice(position, 0, { ...row, score });
-    else if (bucket.length < 5) bucket.push({ ...row, score });
-    if (bucket.length > 5) bucket.pop();
+    buckets[sameFile ? 0 : 1].push({ ...row, score });
   }
-  return buckets;
+  return buckets.map(bucket => bucket.sort((a, b) => b.score - a.score));
 }
 
 export function context(text, heading = '', before = '', after = '') {

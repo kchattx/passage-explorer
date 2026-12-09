@@ -1,5 +1,6 @@
 import { documentPage } from './documents.js';
 import { context, rank } from './ranking.js';
+import { defaultEmbedder, embedders } from './embedders.js';
 
 const $ = id => document.getElementById(id);
 const viewer = $('viewer');
@@ -7,7 +8,11 @@ const files = new Map();
 const tabs = [];
 let active;
 let pin;
-let index = { rows: [], fileIds: [] };
+let index = { rows: [], fileIds: [], embedder: defaultEmbedder };
+let selectedEmbedder = defaultEmbedder;
+let matches = [];
+let visibleCounts = [];
+const pageSize = 5;
 let busy = false;
 let ready = false;
 let renderRevision = 0;
@@ -36,10 +41,63 @@ async function storage(store, method, ...args) {
   });
 }
 
+function indexForFiles(snapshot, ids) {
+  return {
+    ...snapshot,
+    rows: snapshot.rows.filter(row => ids.has(row.fileId)),
+    fileIds: snapshot.fileIds.filter(id => ids.has(id)),
+  };
+}
+
+async function writeWorkspace(update) {
+  const db = await database;
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(['files', 'state'], 'readwrite');
+    const documents = tx.objectStore('files');
+    const state = tx.objectStore('state');
+    let result;
+    tx.oncomplete = () => resolve(result);
+    tx.onabort = () => reject(tx.error);
+    update(documents, state, value => { result = value; });
+  });
+}
+
+async function removeFile(id, control) {
+  control.disabled = true;
+  try {
+    await writeWorkspace((documents, state) => {
+      documents.delete(id);
+      const request = state.get('index');
+      request.onsuccess = () => {
+        const previous = request.result;
+        if (!previous?.fileIds.includes(id)) return;
+        state.put(indexForFiles(previous, new Set(previous.fileIds.filter(fileId => fileId !== id))), 'index');
+      };
+    });
+    files.delete(id);
+    index = indexForFiles(index, new Set(files.keys()));
+    const previousTab = tabs.indexOf(active);
+    for (let i = tabs.length - 1; i >= 0; i--) {
+      if (tabs[i].fileId === id) tabs.splice(i, 1);
+    }
+    hideMenu();
+    if (active?.fileId === id) activate(tabs[Math.min(previousTab, tabs.length - 1)]);
+    else drawNavigation();
+    if (pin?.fileId === id) setPin(undefined);
+    else search();
+    if (!busy) status();
+  } catch (error) {
+    control.disabled = false;
+    status('Could not remove file. ' + error.message);
+  }
+}
+
 function status(message) {
   const newFiles = [...files.keys()].some(id => !index.fileIds.includes(id));
   $('status').textContent = message ?? (index.rows.length
-    ? index.rows.length + ' indexed passages' + (newFiles ? ' · New files waiting to be indexed' : '')
+    ? index.rows.length + ' indexed passages · ' + embedders[index.embedder].name +
+      (newFiles ? ' · New files waiting to be indexed' : '') +
+      (index.embedder !== selectedEmbedder ? ' · Rerun to use ' + embedders[selectedEmbedder].name : '')
     : 'No index yet');
   $('run').disabled = busy || !ready || !files.size;
 }
@@ -58,7 +116,14 @@ function drawNavigation() {
     const row = button(file.name, () => openFile(file.id), 'row');
     row.title = file.name;
     row.setAttribute('aria-current', active?.fileId === file.id);
-    return row;
+    const entry = document.createElement('div');
+    entry.className = 'file-entry';
+    const remove = button('', () => removeFile(file.id, remove), 'file-remove');
+    remove.title = 'Remove ' + file.name;
+    remove.setAttribute('aria-label', remove.title);
+    remove.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5m4-5v5"/></svg>';
+    entry.append(row, remove);
+    return entry;
   }));
   $('tabs').replaceChildren(...tabs.map(tab => {
     const group = document.createElement('div');
@@ -80,6 +145,7 @@ function drawNavigation() {
 }
 
 function openFile(fileId, key, newTab = false) {
+  if (!files.has(fileId)) return;
   let tab = !newTab && (active?.fileId === fileId ? active : tabs.find(item => item.fileId === fileId));
   if (!tab) {
     tab = { fileId, scroll: 0 };
@@ -100,6 +166,10 @@ function activate(tab, key) {
     if (!tab || revision !== renderRevision) return;
     const doc = viewer.contentDocument;
     if (!doc?.scrollingElement) return;
+    const highlights = doc.createElement('style');
+    highlights.textContent = '[data-related]{background:#deebff;box-shadow:0 0 0 3px #deebff}' +
+      '[data-jump]{background:#deebff;outline:2px solid #749cde}';
+    doc.head.append(highlights);
     doc.scrollingElement.scrollTop = tab.scroll;
     if (key !== undefined) {
       const match = [...doc.querySelectorAll('[data-block]')].find(node => node.dataset.block === key);
@@ -107,6 +177,7 @@ function activate(tab, key) {
       match?.scrollIntoView({ block: 'center' });
     }
     paintPin();
+    paintMatches();
     doc.addEventListener('contextmenu', event => {
       const selection = selectionPin(doc, tab.fileId);
       if (!selection) return;
@@ -186,6 +257,17 @@ function paintPin() {
   }
 }
 
+function paintMatches() {
+  const doc = viewer.contentDocument;
+  if (!doc?.body) return;
+  const keys = new Set(matches.flatMap((bucket, i) => bucket.slice(0, visibleCounts[i])
+    .filter(match => match.fileId === active?.fileId)
+    .map(match => match.key)));
+  for (const block of doc.querySelectorAll('[data-block]')) {
+    block.toggleAttribute('data-related', keys.has(block.dataset.block));
+  }
+}
+
 function hideMenu() { $('menu').hidden = true; }
 
 function showMenu(label, x, y, action) {
@@ -207,7 +289,7 @@ function setPin(value) {
   search();
 }
 
-function embed(texts) {
+function embed(texts, embedder, query = false) {
   if (!worker) {
     worker = new Worker('./vectorizer.js', { type: 'module' });
     worker.onmessage = ({ data }) => {
@@ -227,14 +309,17 @@ function embed(texts) {
   return new Promise((resolve, reject) => {
     const id = ++modelRequest;
     pending.set(id, { resolve, reject });
-    worker.postMessage({ id, texts });
+    worker.postMessage({ id, texts, embedder, query });
   });
 }
 
 async function search() {
   const revision = ++searchRevision;
   const output = $('results');
+  matches = [];
+  visibleCounts = [pageSize, pageSize];
   output.replaceChildren();
+  paintMatches();
   if (!pin) return;
   const selected = pin;
   const snapshot = index;
@@ -244,25 +329,33 @@ async function search() {
   }
   output.textContent = 'Finding related passages…';
   try {
-    const [query] = await embed([selected.input]);
+    const input = embedders[snapshot.embedder].model ? selected.input : selected.text;
+    const [query] = await embed([input], snapshot.embedder, true);
     if (revision !== searchRevision) return;
-    const [current, others] = rank(snapshot.rows, selected, query);
-    output.replaceChildren();
-    drawResults('Current file', current);
-    drawResults('Other workspace files', others, true);
+    matches = rank(snapshot.rows, selected, query);
+    drawMatchLists();
   } catch (error) {
     if (revision === searchRevision) output.textContent = 'Search failed. ' + error.message;
   }
 }
 
-function drawResults(title, results, groupByFile = false) {
+function drawMatchLists() {
+  $('results').replaceChildren();
+  drawResults('Current file', 0);
+  drawResults('Other workspace files', 1);
+  paintMatches();
+}
+
+function drawResults(title, section) {
+  const groupByFile = section === 1;
+  const results = matches[section];
   const output = $('results');
   const heading = document.createElement('h3');
   heading.textContent = title;
   output.append(heading);
   if (!results.length) output.append('No matches');
   const groups = new Map();
-  for (const match of results) {
+  for (const match of results.slice(0, visibleCounts[section])) {
     if (!groups.has(match.fileId)) {
       const group = document.createElement('div');
       groups.set(match.fileId, group);
@@ -287,35 +380,53 @@ function drawResults(title, results, groupByFile = false) {
     };
     groups.get(match.fileId).append(hit);
   }
+  if (visibleCounts[section] < results.length) {
+    const more = button('See More', () => {
+      visibleCounts[section] += pageSize;
+      drawMatchLists();
+      document.getElementById('more-' + section)?.focus();
+    }, 'more');
+    more.id = 'more-' + section;
+    more.setAttribute('aria-label', 'See More · ' + title);
+    output.append(more);
+  }
 }
 
 async function run() {
   if (busy || !files.size) return;
   busy = true;
   const snapshot = [...files.values()];
+  const embedder = selectedEmbedder;
+  const config = embedders[embedder];
   const rows = [];
   for (const file of snapshot) {
     file.blocks.forEach((block, i, blocks) => rows.push({
       ...block, fileId: file.id,
-      input: context(block.text, block.heading, blocks[i - 1]?.text, blocks[i + 1]?.text),
+      input: config.model ? context(block.text, block.heading, blocks[i - 1]?.text, blocks[i + 1]?.text) : block.text,
     }));
   }
-  status('Loading embedding model…');
+  status('Starting ' + config.name + '…');
   let failure;
   try {
     for (let i = 0; i < rows.length; i += 12) {
       const batch = rows.slice(i, i + 12);
-      const vectors = await embed(batch.map(row => row.input));
+      const vectors = await embed(batch.map(row => row.input), embedder);
       batch.forEach((row, j) => {
-        row.vector = new Float32Array(vectors[j]);
+        row.vector = vectors[j];
         delete row.input;
       });
       status('Indexed ' + Math.min(i + batch.length, rows.length) + ' of ' + rows.length + ' passages…');
     }
-    const next = { rows, fileIds: snapshot.map(file => file.id) };
-    await storage('state', 'put', next, 'index');
-    index = next;
-    if (!rows.length) failure = 'No readable passages found';
+    const next = await writeWorkspace((documents, state, complete) => {
+      const request = documents.getAllKeys();
+      request.onsuccess = () => {
+        const saved = indexForFiles({ rows, fileIds: snapshot.map(file => file.id), embedder }, new Set(request.result));
+        state.put(saved, 'index');
+        complete(saved);
+      };
+    });
+    index = indexForFiles(next, new Set(files.keys()));
+    if (!index.rows.length && files.size) failure = 'No readable passages found';
     await search();
   } catch (error) {
     failure = 'Indexing failed. ' + error.message;
@@ -360,6 +471,32 @@ $('files').onchange = event => {
   importFiles(items);
 };
 $('run').onclick = run;
+$('settings').onclick = () => $('settings-dialog').showModal();
+for (const [id, config] of Object.entries(embedders)) {
+  $('embedder').add(new Option(config.name, id));
+}
+function showEmbedder() {
+  $('embedder').value = selectedEmbedder;
+  $('embedder-description').textContent = embedders[selectedEmbedder].description;
+}
+showEmbedder();
+$('embedder').onchange = async event => {
+  await initialized;
+  const previous = selectedEmbedder;
+  const choice = event.target.value;
+  selectedEmbedder = choice;
+  showEmbedder();
+  if (!busy) status();
+  try {
+    await storage('state', 'put', choice, 'embedder');
+  } catch (error) {
+    if (selectedEmbedder === choice) {
+      selectedEmbedder = previous;
+      showEmbedder();
+    }
+    status('Could not save settings. ' + error.message);
+  }
+};
 $('clear').onclick = () => setPin(undefined);
 document.addEventListener('dragover', event => event.preventDefault());
 document.addEventListener('drop', event => {
@@ -371,11 +508,15 @@ document.addEventListener('pointerdown', event => { if (event.target !== $('menu
 
 const initialized = (async () => {
   try {
-    const [savedFiles, savedIndex] = await Promise.all([
-      storage('files', 'getAll'), storage('state', 'get', 'index'),
+    const [savedFiles, savedIndex, savedEmbedder] = await Promise.all([
+      storage('files', 'getAll'), storage('state', 'get', 'index'), storage('state', 'get', 'embedder'),
     ]);
     for (const file of savedFiles) files.set(file.id, file);
-    if (savedIndex) index = savedIndex;
+    if (savedIndex) index = indexForFiles({
+      ...savedIndex, embedder: Object.hasOwn(embedders, savedIndex.embedder) ? savedIndex.embedder : defaultEmbedder,
+    }, new Set(files.keys()));
+    if (Object.hasOwn(embedders, savedEmbedder)) selectedEmbedder = savedEmbedder;
+    showEmbedder();
     ready = true;
     drawNavigation();
     status();
