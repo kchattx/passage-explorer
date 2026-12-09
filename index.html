@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Passage Explorer</title>
+<link rel="stylesheet" href="./style.css">
+<script type="module" src="./app.js"></script>
+</head>
+<body>
+<header>
+  <div class="brand"><span aria-hidden="true">◇</span> Passage Explorer</div>
+  <div class="actions">
+    <button id="import">＋ Import HTML</button>
+    <button id="run" class="primary" disabled>Run Vectorizer</button>
+    <input id="files" type="file" accept=".html,.htm,text/html" multiple hidden>
+  </div>
+</header>
+<main>
+  <aside class="files" aria-label="Files">
+    <h2>Files <span id="count">0</span></h2>
+    <div id="file-list"></div>
+  </aside>
+  <section class="editor" aria-label="Document viewer">
+    <div id="tabs" class="tabs" aria-label="Open documents"></div>
+    <div id="empty">
+      <div class="empty-icon" aria-hidden="true">◇</div>
+      <h1>Open a document</h1>
+      <p>Drop HTML files here or import them to start exploring.</p>
+      <button id="empty-import">Import HTML</button>
+    </div>
+    <iframe id="viewer" title="Document" sandbox="allow-same-origin" hidden></iframe>
+  </section>
+  <aside id="related" aria-label="Related passages" hidden>
+    <h2>Related passages <button id="clear" title="Clear pin" aria-label="Clear pin">×</button></h2>
+    <blockquote id="pin"></blockquote>
+    <div id="results" aria-live="polite"></div>
+  </aside>
+</main>
+<footer><span id="status" role="status">No index yet</span><span>Local workspace</span></footer>
+<button id="menu" class="menu" hidden></button>
+</body>
+</html>
