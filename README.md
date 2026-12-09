@@ -27,10 +27,12 @@ Type any text into the search bar and press Enter. The text becomes the active p
 
 ## Example workspace
 
-Click **Load Examples** for seven selected entries from each of two historical reference works: [*The New Gresham Encyclopedia* (1922), Vol. I, Part 3](https://www.gutenberg.org/ebooks/34075) and [*Webster’s Revised Unabridged Dictionary* (1913), A–B](https://www.gutenberg.org/ebooks/660). The documents preserve the editions’ historical terminology and descriptions.
+Click **Load Examples** to open the complete reference text of [*The Nuttall Encyclopædia*](https://www.gutenberg.org/ebooks/12342) and [*Webster’s Revised Unabridged Dictionary*, A–Z](https://www.gutenberg.org/ebooks/673). The reader divides the text into pages and preserves each source’s historical terminology. The dictionary uses Project Gutenberg’s eleven readable sections (660–670).
 
-Run the vectorizer and try searching for *instrument for measuring air pressure*. The encyclopedia describes Torricelli’s experiment, and the dictionary gives a concise definition of a barometer. Both documents also cover auroras, balloons, bamboo, and basalt.
+**Sentences** is the default indexing granularity. Each book has a prebuilt sentence index for **MiniLM** and **BGE Small**. Search after loading the books, or change the embedder in Settings to compare the same query. The browser downloads and caches the selected model’s vectors as needed. Word frequency and character trigrams remain available for uploaded files. To include uploaded documents in the same ranked results, run the vectorizer with the same model and sentence granularity.
+
+Run a typed search for *instrument for measuring air pressure* to find related reference text.
 
 ## GitHub Pages
 
-Set the repository's Pages source to **Deploy from a branch** and select **main / (root)**.
+Set the repository’s Pages source to **GitHub Actions**. The Pages workflow downloads the source texts and computes the sentence indexes in parallel. It caches completed indexes and verifies the size of both model files for every source part before publishing. The reader downloads book text one page at a time. The indexes store each normalized embedding as signed 8-bit components and renormalize for cosine similarity during search.

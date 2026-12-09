@@ -1,0 +1,93 @@
+name: Build reference indexes and deploy Pages
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: passage-explorer-pages
+  cancel-in-progress: true
+
+jobs:
+  references:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [12342, 660, 661, 662, 663, 664, 665, 666, 667, 668, 669, 670]
+        model: [minilm, bge]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/cache@v4
+        id: cache
+        with:
+          path: reference-build/
+          key: reference-v1-${{ matrix.part }}-${{ matrix.model }}-${{ hashFiles('build-references.mjs', 'ranking.js', 'embedders.js') }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: npm install --no-save --ignore-scripts @huggingface/transformers@3.7.2 node-html-parser@7.0.1
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: node build-references.mjs ${{ matrix.part }} reference-build ${{ matrix.model }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: reference-${{ matrix.part }}-${{ matrix.model }}
+          path: reference-build/
+          if-no-files-found: error
+          retention-days: 2
+          compression-level: 1
+
+  deploy:
+    needs: references
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/configure-pages@v5
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: reference-*
+          path: site/references/v1
+          merge-multiple: true
+      - name: Assemble and verify the site
+        run: |
+          cp .nojekyll index.html style.css app.js documents.js ranking.js embedders.js import-formats.js references.js reference-worker.js vectorizer.js site/
+          node --input-type=module <<'JS'
+          import { readdir, readFile, stat, writeFile } from 'node:fs/promises';
+          import assert from 'node:assert/strict';
+          const root = 'site/references/v1/';
+          const parts = ['12342', ...Array.from({length: 11}, (_, i) => String(660 + i))];
+          const manifest = {};
+          let total = 0;
+          for (const part of parts) {
+            const path = root + part + '/';
+            const item = JSON.parse(await readFile(path + 'meta.json'));
+            assert.equal((await readdir(path)).filter(name => /^page-\d+\.json$/.test(name)).length, item.pages);
+            for (const model of ['minilm', 'bge']) {
+              assert.equal((await stat(path + model + '.bin')).size, item.rows * 384);
+            }
+            total += item.rows;
+            manifest[part] = item;
+          }
+          console.log('Verified both indexes for ' + total + ' sentences.');
+          await writeFile(root + 'manifest.json', JSON.stringify(manifest));
+          JS
+          test "$(du -sb site | cut -f1)" -lt 1000000000
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Passage Explorer</title>
-<link rel="stylesheet" href="./style.css?v=query-1">
-<script type="module" src="./app.js?v=references-1"></script>
+<link rel="stylesheet" href="./style.css?v=full-reference-1">
+<script type="module" src="./app.js?v=full-reference-1"></script>
 </head>
 <body>
 <header>
@@ -29,6 +29,11 @@
       <button type="submit">Search</button>
     </form>
     <div id="tabs" class="tabs" aria-label="Open documents"></div>
+    <div id="reference-nav" class="reference-nav" hidden>
+      <button id="reference-prev" type="button">Previous</button>
+      <span id="reference-location"></span>
+      <button id="reference-next" type="button">Next</button>
+    </div>
     <div id="empty">
       <div class="empty-icon" aria-hidden="true">◇</div>
       <h1>Open a document</h1>
@@ -52,8 +57,8 @@
     <p id="embedder-description"></p>
     <label for="granularity">Index and highlight</label>
     <select id="granularity" aria-describedby="granularity-description">
-      <option value="passages">Passages</option>
       <option value="sentences">Sentences</option>
+      <option value="passages">Passages</option>
     </select>
     <p id="granularity-description">Sentences give each sentence its own score, result link, and highlight.</p>
     <p>The next run uses these settings. Searches use the last completed index.</p>

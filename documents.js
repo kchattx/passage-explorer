@@ -104,9 +104,12 @@ export function documentPage(html) {
     markSentences(element, block, sentences);
     if (element.matches('h1,h2,h3,h4,h5,h6')) heading = text;
   }
-  const page = '<!doctype html><meta charset="utf-8">' +
+  return { page: readerPage(body.outerHTML), blocks, sentences };
+}
+
+export function readerPage(body) {
+  return '<!doctype html><meta charset="utf-8">' +
     '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; base-uri \'none\'; form-action \'none\'">' +
     '<style>body{margin:0 auto;padding:50px clamp(20px,6vw,75px);max-width:810px;color:#202838;background:white;font:17px/1.65 Georgia,serif;overflow-wrap:anywhere}h1,h2,h3,h4{font-family:system-ui;line-height:1.25}table{border-collapse:collapse}td,th{border:1px solid #cbd2dc;padding:5px 9px}pre{white-space:pre-wrap}::highlight(pinned){background:#ffdf85;color:#202838}</style>' +
-    body.outerHTML;
-  return { page, blocks, sentences };
+    body;
 }
