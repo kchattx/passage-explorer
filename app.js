@@ -1,7 +1,7 @@
 import { documentPage, unitSelector } from './documents.js';
 import { context, rank } from './ranking.js';
 import { examples } from './examples.js';
-import { convertImport, importFormat } from './import-formats.js';
+import { convertImport, importFormat } from './import-formats.js?v=text-1';
 import { defaultEmbedder, embedders } from './embedders.js';
 
 const $ = id => document.getElementById(id);

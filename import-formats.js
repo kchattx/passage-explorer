@@ -2,9 +2,9 @@ const pdfBase = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@5.4.149/legacy/build/';
 const markedUrl = 'https://cdn.jsdelivr.net/npm/marked@16.4.2/lib/marked.esm.js';
 
 const formats = new Map([
-  ['html', 'html'], ['htm', 'html'], ['pdf', 'pdf'],
+  ['html', 'html'], ['htm', 'html'], ['pdf', 'pdf'], ['txt', 'text'],
   ['md', 'markdown'], ['markdown', 'markdown'], ['mdown', 'markdown'], ['mkd', 'markdown'],
-  ['text/html', 'html'], ['application/pdf', 'pdf'],
+  ['text/html', 'html'], ['application/pdf', 'pdf'], ['text/plain', 'text'],
   ['text/markdown', 'markdown'], ['text/x-markdown', 'markdown'],
 ]);
 
@@ -98,6 +98,12 @@ export async function convertImport(file, format, onPage = () => {}) {
   let body;
   if (format === 'pdf') {
     body = await pdfToHtml(file, onPage);
+  } else if (format === 'text') {
+    const text = (await file.text()).replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').trim();
+    body = text.split(/\n(?:[^\S\n]*\n)+/)
+      .filter(Boolean)
+      .map(paragraph => '<p>' + escapeHtml(paragraph).replace(/\n/g, '<br>\n') + '</p>')
+      .join('');
   } else {
     const { marked } = await import(markedUrl);
     body = await marked.parse((await file.text()).replace(/^\uFEFF/, ''));

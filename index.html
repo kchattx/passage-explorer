@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Passage Explorer</title>
 <link rel="stylesheet" href="./style.css?v=query-1">
-<script type="module" src="./app.js?v=document-import-1"></script>
+<script type="module" src="./app.js?v=text-1"></script>
 </head>
 <body>
 <header>
@@ -15,7 +15,7 @@
     <button id="examples" disabled>Load Examples</button>
     <button id="settings" aria-haspopup="dialog">Settings</button>
     <button id="run" class="primary" disabled>Run Vectorizer</button>
-    <input id="files" type="file" accept=".html,.htm,.pdf,.md,.markdown,.mdown,.mkd,text/html,application/pdf,text/markdown,text/x-markdown" multiple hidden>
+    <input id="files" type="file" accept=".html,.htm,.pdf,.md,.markdown,.mdown,.mkd,.txt,text/html,text/plain,application/pdf,text/markdown,text/x-markdown" multiple hidden>
   </div>
 </header>
 <main>
@@ -32,7 +32,7 @@
     <div id="empty">
       <div class="empty-icon" aria-hidden="true">◇</div>
       <h1>Open a document</h1>
-      <p>Import HTML, PDF, or Markdown files, or load the example documents.</p>
+      <p>Import HTML, PDF, Markdown, or plain-text files, or load the examples.</p>
       <button id="empty-import">Import files</button>
     </div>
     <iframe id="viewer" title="Document" sandbox="allow-same-origin" hidden></iframe>
