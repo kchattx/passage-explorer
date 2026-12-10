@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Passage Explorer</title>
-<link rel="stylesheet" href="./style.css?v=mobile-1">
-<script type="module" src="./app.js?v=mobile-1"></script>
+<link rel="stylesheet" href="./style.css?v=workspace-backup-1">
+<script type="module" src="./app.js?v=workspace-backup-1"></script>
 </head>
 <body>
 <header>
@@ -82,8 +82,24 @@
     </select>
     <p id="granularity-description">Sentences give each sentence its own score, result link, and highlight.</p>
     <p>The next run uses these settings. Searches use the last completed index.</p>
+    <div class="backup-actions">
+      <button id="export-workspace" type="button">Export workspace</button>
+      <button id="restore-workspace" type="button">Import workspace</button>
+      <input id="workspace-file" type="file" accept=".json,application/json" hidden>
+    </div>
+    <p id="backup-status" role="status" hidden></p>
     <button id="walkthrough-replay" type="button">Replay walkthrough</button>
     <button value="done" class="primary">Done</button>
+  </form>
+</dialog>
+<dialog id="restore-dialog" aria-labelledby="restore-title" aria-describedby="restore-warning restore-summary">
+  <h2 id="restore-title">Replace this workspace?</h2>
+  <form method="dialog">
+    <p id="restore-warning">Import clears the current documents and saved index, then restores them and the indexing settings from this backup.</p>
+    <p id="restore-summary"></p>
+    <p id="restore-status" role="status" hidden></p>
+    <button id="cancel-restore" value="cancel" autofocus>Cancel</button>
+    <button id="confirm-restore" class="primary" type="submit" value="restore">Replace workspace</button>
   </form>
 </dialog>
 <button id="menu" class="menu" hidden></button>
