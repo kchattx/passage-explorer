@@ -63,7 +63,7 @@ jobs:
           merge-multiple: true
       - name: Assemble and verify the site
         run: |
-          cp .nojekyll index.html style.css app.js documents.js ranking.js embedders.js import-formats.js references.js reference-worker.js vectorizer.js site/
+          cp .nojekyll index.html style.css app.js documents.js ranking.js embedders.js import-formats.js references.js reference-worker.js vectorizer.js workspace-backup.js site/
           node --input-type=module <<'JS'
           import { readdir, readFile, stat, writeFile } from 'node:fs/promises';
           import assert from 'node:assert/strict';
