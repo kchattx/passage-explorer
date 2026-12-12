@@ -101,3 +101,6 @@ dialog p { color:var(--muted); }
   #status { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   dialog select { font-size:16px; }
 }
+
+.backup-actions { display:flex; flex-wrap:wrap; gap:8px; margin:12px 0; }
+#restore-warning { color:inherit; }

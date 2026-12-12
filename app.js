@@ -4,6 +4,7 @@ import { referenceBooks, referenceJson, referencePageSize, renderReference } fro
 const examples = referenceBooks;
 import { convertImport, importFormat } from './import-formats.js?v=text-1';
 import { defaultEmbedder, embedders } from './embedders.js';
+import { emptyIndex, parseBackup, serializeBackup } from './workspace-backup.js';
 
 const $ = id => document.getElementById(id);
 const viewer = $('viewer');
@@ -11,7 +12,9 @@ const files = new Map();
 const tabs = [];
 let active;
 let pin;
-let index = { rows: [], fileIds: [], embedder: defaultEmbedder, granularity: 'passages' };
+let index = emptyIndex();
+let restoring = false;
+let pendingWorkspaceWrites = 0;
 let selectedEmbedder = defaultEmbedder;
 let granularity = 'sentences';
 let referenceWorker;
@@ -60,23 +63,38 @@ function indexForFiles(snapshot, ids) {
   };
 }
 
-async function writeWorkspace(update) {
+function storedIndex(snapshot, ids) {
+  return indexForFiles({
+    ...snapshot,
+    granularity: snapshot.granularity === 'sentences' ? 'sentences' : 'passages',
+    embedder: Object.hasOwn(embedders, snapshot.embedder) ? snapshot.embedder : defaultEmbedder,
+  }, ids);
+}
+
+async function workspaceTransaction(mode, update) {
   const db = await database;
   return new Promise((resolve, reject) => {
-    const tx = db.transaction(['files', 'state'], 'readwrite');
+    const tx = db.transaction(['files', 'state'], mode);
     const documents = tx.objectStore('files');
     const state = tx.objectStore('state');
     let result;
     tx.oncomplete = () => resolve(result);
     tx.onabort = () => reject(tx.error);
-    update(documents, state, value => { result = value; });
+    try {
+      update(documents, state, value => { result = value; });
+    } catch (error) {
+      tx.abort();
+      reject(error);
+    }
   });
 }
 
 async function removeFile(id, control) {
+  if (restoring) return;
+  pendingWorkspaceWrites++;
   control.disabled = true;
   try {
-    await writeWorkspace((documents, state) => {
+    await workspaceTransaction('readwrite', (documents, state) => {
       documents.delete(id);
       const request = state.get('index');
       request.onsuccess = () => {
@@ -101,6 +119,8 @@ async function removeFile(id, control) {
   } catch (error) {
     control.disabled = false;
     status('Could not remove file. ' + error.message);
+  } finally {
+    pendingWorkspaceWrites--;
   }
 }
 
@@ -611,7 +631,7 @@ function drawResults(title, section) {
 }
 
 async function run() {
-  if (busy || !files.size) return;
+  if (restoring || busy || !files.size) return;
   busy = true;
   const snapshot = [...files.values()].filter(file => !file.parts);
   if (!snapshot.length) {
@@ -644,7 +664,7 @@ async function run() {
       });
       status('Indexed ' + Math.min(i + batch.length, rows.length) + ' of ' + rows.length + ' ' + unit + '…');
     }
-    const next = await writeWorkspace((documents, state, complete) => {
+    const next = await workspaceTransaction('readwrite', (documents, state, complete) => {
       const request = documents.getAllKeys();
       request.onsuccess = () => {
         const saved = indexForFiles({ rows, fileIds: snapshot.map(file => file.id), embedder, granularity: unit }, new Set(request.result));
@@ -670,7 +690,7 @@ async function addDocument(id, name, html) {
 }
 
 async function loadExamples(refreshSearch = true) {
-  if (!ready || loadingExamples) return;
+  if (!ready || restoring || loadingExamples) return;
   loadingExamples = true;
   $('examples').disabled = true;
   let firstAdded;
@@ -698,36 +718,41 @@ async function loadExamples(refreshSearch = true) {
 
 async function importFiles(items) {
   await initialized;
-  if (!ready || !items.length) return;
-  let opened = false;
-  const failures = [];
-  for (const item of items) {
-    const format = importFormat(item);
-    if (!format) {
-      failures.push(item.name + ' · unsupported file type');
-      continue;
-    }
-    try {
-      if (!busy && format !== 'html') status('Converting ' + item.name + '…');
-      const { name, html } = await convertImport(item, format, (page, total) => {
-        if (!busy) status('Reading ' + item.name + ' · page ' + page + ' of ' + total);
-      });
-      const id = crypto.randomUUID();
-      await addDocument(id, name, html);
-      if (!opened) {
-        openFile(id);
-        opened = true;
-      } else {
-        drawNavigation();
+  if (!ready || restoring || !items.length) return;
+  pendingWorkspaceWrites++;
+  try {
+    let opened = false;
+    const failures = [];
+    for (const item of items) {
+      const format = importFormat(item);
+      if (!format) {
+        failures.push(item.name + ' · unsupported file type');
+        continue;
       }
-    } catch (error) {
-      failures.push(item.name + ' · ' + error.message);
+      try {
+        if (!busy && format !== 'html') status('Converting ' + item.name + '…');
+        const { name, html } = await convertImport(item, format, (page, total) => {
+          if (!busy) status('Reading ' + item.name + ' · page ' + page + ' of ' + total);
+        });
+        const id = crypto.randomUUID();
+        await addDocument(id, name, html);
+        if (!opened) {
+          openFile(id);
+          opened = true;
+        } else {
+          drawNavigation();
+        }
+      } catch (error) {
+        failures.push(item.name + ' · ' + error.message);
+      }
     }
+    if (failures.length) {
+      status('Could not import ' + failures[0] + (failures.length > 1 ? ' · ' + (failures.length - 1) + ' more failed' : ''));
+      $('status').title = failures.join('\n');
+    } else if (!busy) status();
+  } finally {
+    pendingWorkspaceWrites--;
   }
-  if (failures.length) {
-    status('Could not import ' + failures[0] + (failures.length > 1 ? ' · ' + (failures.length - 1) + ' more failed' : ''));
-    $('status').title = failures.join('\n');
-  } else if (!busy) status();
 }
 
 $('import').onclick = $('empty-import').onclick = () => $('files').click();
@@ -753,6 +778,8 @@ function saveSetting(id, getValue, setValue) {
     const choice = event.target.value;
     const activePin = pin;
     await initialized;
+    if (restoring) return;
+    pendingWorkspaceWrites++;
     const previous = getValue();
     setValue(choice);
     showSettings();
@@ -766,11 +793,130 @@ function saveSetting(id, getValue, setValue) {
         showSettings();
       }
       status('Could not save settings. ' + error.message);
+    } finally {
+      pendingWorkspaceWrites--;
     }
   };
 }
 saveSetting('embedder', () => selectedEmbedder, value => { selectedEmbedder = value; });
 saveSetting('granularity', () => granularity, value => { granularity = value; });
+function backupStatus(id, message) {
+  $(id).hidden = !message;
+  $(id).textContent = message ?? '';
+}
+
+function readBackupState() {
+  // Capture documents and settings in one read so the export cannot mix revisions.
+  return workspaceTransaction('readonly', (documents, state, finish) => {
+    const savedFiles = documents.getAll();
+    const savedIndex = state.get('index');
+    const savedEmbedder = state.get('embedder');
+    const savedGranularity = state.get('granularity');
+    savedGranularity.onsuccess = () => finish({
+      files: savedFiles.result,
+      index: savedIndex.result
+        ? storedIndex(savedIndex.result, new Set(savedFiles.result.map(file => file.id)))
+        : emptyIndex(),
+      embedder: Object.hasOwn(embedders, savedEmbedder.result) ? savedEmbedder.result : defaultEmbedder,
+      granularity: savedGranularity.result === 'passages' ? 'passages' : 'sentences',
+    });
+  });
+}
+
+$('export-workspace').onclick = async () => {
+  await initialized;
+  const control = $('export-workspace');
+  control.disabled = true;
+  try {
+    const backup = serializeBackup(await readBackupState());
+    const url = URL.createObjectURL(new Blob([backup], { type: 'application/json' }));
+    const download = document.createElement('a');
+    download.href = url;
+    download.download = 'passage-explorer-workspace.json';
+    document.body.append(download);
+    download.click();
+    download.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    backupStatus('backup-status', 'Workspace backup prepared.');
+  } catch (error) {
+    backupStatus('backup-status', 'Export failed. ' + error.message);
+  } finally {
+    control.disabled = false;
+  }
+};
+
+const restoreDialog = $('restore-dialog');
+let pendingBackup;
+$('restore-workspace').onclick = () => $('workspace-file').click();
+$('workspace-file').onchange = async event => {
+  const input = event.target;
+  const [file] = input.files;
+  input.value = '';
+  if (!file) return;
+  $('restore-workspace').disabled = true;
+  backupStatus('backup-status', 'Checking the workspace file…');
+  try {
+    pendingBackup = parseBackup(await file.text());
+    const { files: savedFiles, index: savedIndex } = pendingBackup;
+    $('restore-summary').textContent = file.name + ' · ' + savedFiles.length + ' documents · ' +
+      savedIndex.rows.length + ' saved embeddings';
+    backupStatus('backup-status');
+    backupStatus('restore-status');
+    $('settings-dialog').close();
+    restoreDialog.showModal();
+  } catch (error) {
+    backupStatus('backup-status', 'Import failed. ' + error.message);
+  } finally {
+    $('restore-workspace').disabled = false;
+  }
+};
+
+restoreDialog.onclose = () => { pendingBackup = undefined; };
+restoreDialog.oncancel = event => { if (restoring) event.preventDefault(); };
+restoreDialog.querySelector('form').onsubmit = async event => {
+  if (event.submitter !== $('confirm-restore')) return;
+  event.preventDefault();
+  if (!pendingBackup || restoring) return;
+  if (busy || loadingExamples || pendingWorkspaceWrites) {
+    backupStatus('restore-status', 'Wait for the current workspace operation to finish, then try again.');
+    return;
+  }
+
+  const backup = pendingBackup;
+  restoring = true;
+  $('confirm-restore').disabled = $('cancel-restore').disabled = true;
+  backupStatus('restore-status', 'Restoring the workspace…');
+  try {
+    // IndexedDB commits this whole replacement or rolls it back.
+    await workspaceTransaction('readwrite', (documents, state) => {
+      documents.clear();
+      for (const file of backup.files) documents.put(file);
+      state.put(backup.index, 'index');
+      state.put(backup.embedder, 'embedder');
+      state.put(backup.granularity, 'granularity');
+    });
+
+    files.clear();
+    for (const file of backup.files) files.set(file.id, file);
+    index = backup.index;
+    selectedEmbedder = backup.embedder;
+    granularity = backup.granularity;
+    tabs.length = 0;
+    setPin(undefined);
+    $('query').value = '';
+    activate(undefined);
+    showSettings();
+    showView(backup.files.length ? 'files' : 'document');
+    status('Workspace restored · ' + backup.files.length + ' documents · ' + index.rows.length + ' embeddings');
+    restoreDialog.close();
+  } catch (error) {
+    backupStatus('restore-status', 'Restore failed. ' + error.message);
+  } finally {
+    restoring = false;
+    $('confirm-restore').disabled = $('cancel-restore').disabled = false;
+  }
+};
+
 $('query-form').onsubmit = async event => {
   event.preventDefault();
   const text = $('query').value.trim();
@@ -903,10 +1049,7 @@ const initialized = (async () => {
       storage('state', 'get', 'granularity'), storage('state', 'get', 'walkthroughSeen'),
     ]);
     for (const file of savedFiles) files.set(file.id, file);
-    if (savedIndex) index = indexForFiles({
-      ...savedIndex, granularity: savedIndex.granularity === 'sentences' ? 'sentences' : 'passages',
-      embedder: Object.hasOwn(embedders, savedIndex.embedder) ? savedIndex.embedder : defaultEmbedder,
-    }, new Set(files.keys()));
+    if (savedIndex) index = storedIndex(savedIndex, new Set(files.keys()));
     if (Object.hasOwn(embedders, savedEmbedder)) selectedEmbedder = savedEmbedder;
     if (savedGranularity === 'passages') granularity = savedGranularity;
     showSettings();
